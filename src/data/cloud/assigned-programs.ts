@@ -78,7 +78,7 @@ export class AssignedProgramsRepository {
       owner: null,
       coachUserId: this.actorUserId,
       clientUserId: `tg:${clientInternalId}`,
-      athleteUserId: `tg:${clientTelegramId}`,
+      athleteUserId: `tg:${clientInternalId}`,
       name,
       position,
       status: 'draft',

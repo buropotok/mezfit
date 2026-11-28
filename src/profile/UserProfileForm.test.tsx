@@ -190,7 +190,8 @@ it('contact edits submit only deliberate fields while preserving a draft across 
   await waitFor(() => expect(onSave).toHaveBeenCalledWith(
     expect.objectContaining({ firstName: 'Моё имя' }), ['firstName']));
   expect(screen.queryByText('Telegram')).toBeNull();
-  expect(screen.getByText('202')).toBeTruthy();
+  expect(screen.queryByText('Telegram ID')).toBeNull();
+  expect(screen.queryByText('202')).toBeNull();
 });
 
 it('contact save failure retains edited values and retries the same field patch', async () => {
