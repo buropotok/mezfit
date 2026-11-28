@@ -27,7 +27,7 @@ describe('own avatar from authorized cloud contactProfiles', () => {
     };
     const own = await deriveCloudSelfAvatars('tg:101', contacts.clients, [profile]);
     expect(own).toEqual([{
-      relationshipId: realm.realmId, userId: 'tg:101', telegramUserId: '101',
+      relationshipId: realm.realmId, userId: 'tg:101',
       displayName: 'Coach', avatarVersion: version, avatarMode: '1r0',
     }]);
     expect(contacts.clients).toHaveLength(1);

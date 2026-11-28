@@ -1,3 +1,4 @@
+import { accountMappingRow } from './test-fixtures/telegram-account';
 import { describe, expect, it, vi } from 'vitest';
 import { discussionAnchorKey } from '../../shared/discussion-anchor';
 import { parseNotificationStartParam } from '../../shared/telegram-notification-link';
@@ -70,7 +71,9 @@ describe('free discussion notification delivery', () => {
       prepare: (sql: string) => ({
         bind: (...args: unknown[]) => ({
           all: async () => ({ results: [{ message_id: messageId, realm_id: realmId, attempts: 0 }] }),
-          first: async () => ({ telegram_thread_id: 7, topic_title: 'Тренер' }),
+          first: async () => sql.includes('telegram_coach_topics')
+            ? { telegram_thread_id: 7, topic_title: 'Тренер' }
+            : accountMappingRow(sql, args[0], [{ telegramId: 123, userId: 123, appUserId: 1 }]),
           run: async () => {
             if (sql.includes('SET status =')) settled(args[0]);
             return { meta: { changes: 1 } };

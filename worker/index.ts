@@ -274,11 +274,11 @@ async function acceptClientInvite(
   if ('consentId' in actor) {
     // The required mutations are already durable. The existing cron recovers
     // delivery if this Worker ends before immediate delivery finishes.
-    await deliverAccountReplicas(env, clientInternalId).catch(() => {
+    await deliverAccountReplicas(env, client.telegram_user_id).catch(() => {
       console.warn('TELEGRAM_INVITE_REPLICATION_ATTEMPT_FAILED');
     });
   } else if ((roleInsert?.meta.changes ?? 0) > 0) {
-    queueImmediateAccountDelivery(env, ctx, clientInternalId);
+    queueImmediateAccountDelivery(env, ctx, client.telegram_user_id);
   }
 }
 

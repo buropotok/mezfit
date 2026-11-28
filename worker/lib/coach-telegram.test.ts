@@ -1,12 +1,15 @@
+import { accountMappingRow } from './test-fixtures/telegram-account';
 import { describe, expect, it } from 'vitest';
 import { sendTopicTelegram } from './coach-telegram';
 
 async function notificationHtml(messageText?: string): Promise<string> {
   let html = '';
   const db = {
-    prepare: () => ({
-      bind: () => ({
-        first: async () => ({ telegram_thread_id: 7, topic_title: 'Алексей' }),
+    prepare: (sql: string) => ({
+      bind: (key: unknown) => ({
+        first: async () => sql.includes('telegram_coach_topics')
+          ? { telegram_thread_id: 7, topic_title: 'Алексей' }
+          : accountMappingRow(sql, key, [{ telegramId: 1, userId: 1, appUserId: 10 }]),
         run: async () => ({ meta: { changes: 1 } }),
       }),
     }),

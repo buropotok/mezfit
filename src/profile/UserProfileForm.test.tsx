@@ -136,8 +136,8 @@ describe('user profile form', () => {
     expect(surfaces).toHaveLength(2);
     expect(surfaces[1].textContent).toContain('Вес, кг');
     expect(surfaces[1].textContent).not.toContain('Telegram ID');
-    expect(screen.getByText('Telegram ID').getAttribute('data-variant')).toBe('caption');
-    expect(screen.getByText('202').getAttribute('data-variant')).toBe('headline');
+    expect(screen.queryByText('Telegram ID')).toBeNull();
+    expect(screen.queryByText('202')).toBeNull();
   });
 
   it('uses Caption labels, Headline values and the compact sex popover', () => {

@@ -1,3 +1,4 @@
+import { telegramAccountDb } from './test-fixtures/telegram-account';
 import { describe, expect, it, vi } from 'vitest';
 import { handleDiscussionR2MediaRoute, signDiscussionR2Put } from './discussion-media-r2';
 
@@ -30,7 +31,7 @@ async function initData(userId = 100500): Promise<string> {
 }
 const head = vi.fn(async () => ({ size: 6, httpMetadata: { contentType: 'image/jpeg' } }));
 function env() {
-  return { TELEGRAM_BOT_TOKEN: secret, R2_BINDING_DISCUSSION_MEDIA: { head } as unknown as R2Bucket,
+  return { DB_BINDING: telegramAccountDb(100500, 200600), TELEGRAM_BOT_TOKEN: secret, R2_BINDING_DISCUSSION_MEDIA: { head } as unknown as R2Bucket,
     ...credentials };
 }
 function request(path: string, body: object): Request {
@@ -71,7 +72,7 @@ describe('Cloudflare R2 upload signer', () => {
   it('fails closed without R2 credentials and refuses cross-origin/browser-less forgery', async () => {
     const good = { initData: await initData(), storageKey: key, contentType: 'image/jpeg', sizeBytes: 6 };
     expect((await handleDiscussionR2MediaRoute(request('sign', good),
-      { TELEGRAM_BOT_TOKEN: secret, R2_BINDING_DISCUSSION_MEDIA: { head } as unknown as R2Bucket })).status).toBe(503);
+      { ...env(), R2_MEDIA_SECRET_ACCESS_KEY: undefined })).status).toBe(503);
     const foreign = new Request('https://mezfit.example/api/discussion-media/sign', {
       method: 'POST', headers: { Origin: 'https://evil.example' }, body: JSON.stringify(good),
     });

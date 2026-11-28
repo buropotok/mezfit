@@ -29,6 +29,8 @@ describe('Dexie Cloud coach-client directory', () => {
         [second.realm.realmId, 'tg:303', 'Вера'],
       ]);
 
+    expect(coach.clients.every(contact => !('telegramUserId' in contact))).toBe(true);
+
     const client = await deriveCloudContacts('tg:202', realms, members);
     expect(client.clients).toEqual([]);
     expect(client.coaches.map((item) => item.userId)).toEqual(['tg:101']);
@@ -53,7 +55,7 @@ describe('Dexie Cloud coach-client directory', () => {
     delete pair.members[1].name;
     const { clients } = await deriveCloudContacts('tg:101', [pair.realm], pair.members);
     expect(clients[0]).toMatchObject({
-      userId: 'tg:202', telegramUserId: '202', displayName: 'Клиент Mezfit',
+      userId: 'tg:202', displayName: 'Клиент Mezfit',
     });
     expect(clients[0].relationshipId).toBe(pair.realm.realmId);
   });

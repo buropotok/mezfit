@@ -1,3 +1,4 @@
+import { accountMappingRow } from './lib/test-fixtures/telegram-account';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import worker from './index';
 import { validateTelegramInitData } from './lib/telegram';
@@ -20,8 +21,11 @@ const coach = { id: 1, telegram_user_id: '101', first_name: 'Coach', last_name: 
 function fixture() {
   let active = true, failD1 = false, role: 'coach' | 'client' = 'coach';
   const prepare = vi.fn((sql: string) => ({
-    bind: (..._args: unknown[]) => ({
+    bind: (...args: unknown[]) => ({
       first: async () => {
+        if (sql.includes('JOIN password_credentials AS credentials')) {
+          return accountMappingRow(sql, args[0], [{ telegramId: 101, userId: 101, appUserId: 1 }]);
+        }
         if (sql.includes('FROM app_user') && sql.includes('WHERE telegram_user_id')) return coach;
         if (sql.includes('FROM coach_client cc')) return active ? { id: 2 } : null;
         throw Error('Unexpected first query');

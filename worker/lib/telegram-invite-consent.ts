@@ -78,7 +78,8 @@ export async function inviteRegistrationStatus(env: Env, consentId: string, acto
     JOIN app_user client ON client.telegram_user_id = c.telegram_user_id
     JOIN coach_client cc ON cc.coach_user_id = coach.id AND cc.client_user_id = client.id AND cc.status = 'active'
     JOIN user_role r ON r.user_id = client.id AND r.role = 'client'
-    LEFT JOIN account_replication_outbox o ON o.telegram_user_id = client.telegram_user_id
+    JOIN password_credentials identity ON identity.app_user_id = client.id
+    LEFT JOIN account_replication_outbox o ON o.telegram_user_id = CAST(identity.user_id AS TEXT)
     WHERE c.id = ? AND c.telegram_user_id = ? AND c.state = 'accepted' AND c.expires_at > ?
   `).bind(consentId, actor, Date.now()).first<{
     first_name: string;
