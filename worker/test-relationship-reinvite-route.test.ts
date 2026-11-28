@@ -1,3 +1,4 @@
+import { accountMappingRow } from './lib/test-fixtures/telegram-account';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import worker from './index';
 import { validateTelegramInitData } from './lib/telegram';
@@ -43,8 +44,14 @@ describe('reinvite after test connection reset', () => {
       label: null, expires_at: '2030-01-01T00:00:00Z', coach_first_name: 'Coach',
       coach_last_name: null, coach_username: null };
     const prepare = vi.fn((sql: string) => ({
-      bind: (..._args: unknown[]) => ({
+      bind: (...args: unknown[]) => ({
         first: async () => {
+          if (sql.includes('JOIN password_credentials AS credentials')) {
+            return accountMappingRow(sql, args[0], [
+              { telegramId: 101, userId: 101, appUserId: 1 },
+              { telegramId: 202, userId: 202, appUserId: 2 },
+            ]);
+          }
           if (sql.includes('FROM app_user') && sql.includes('WHERE telegram_user_id')) {
             return actor === 'coach' ? coach : client;
           }

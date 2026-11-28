@@ -1,3 +1,4 @@
+import { telegramAccountDb } from './test-fixtures/telegram-account';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { relationshipMembership } from './dexie-cloud-membership';
 import { currentTelegramAvatarSource, syncOwnContactProfile, type ContactProfileEnv } from './cloud-contact-profiles';
@@ -21,6 +22,7 @@ const transform = vi.fn((_stream: ReadableStream<Uint8Array>) => ({
   }),
 }));
 const env = {
+  DB_BINDING: telegramAccountDb(101, 202, 303),
   IMAGES: { input: transform },
   TELEGRAM_BOT_TOKEN: 'test-bot-secret',
   DEXIE_CLOUD_CLIENT_ID: 'auth-id',

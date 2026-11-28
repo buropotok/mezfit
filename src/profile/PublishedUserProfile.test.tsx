@@ -43,8 +43,8 @@ it('reads only the supplied relationship projection and renders published defaul
   expect(screen.getByText('Опубликованное имя').getAttribute('data-variant')).toBe('headline');
   expect(screen.getByText('Пол').getAttribute('data-variant')).toBe('caption');
   expect(screen.getByText('жен').getAttribute('data-variant')).toBe('headline');
-  expect(screen.getByText('Telegram ID').getAttribute('data-variant')).toBe('caption');
-  expect(screen.getByText('202').getAttribute('data-variant')).toBe('headline');
+  expect(screen.queryByText('Telegram ID')).toBeNull();
+  expect(screen.queryByText('202')).toBeNull();
   expect(screen.queryByRole('textbox')).toBeNull();
   expect(screen.queryByText('Сохранить анкету')).toBeNull();
 });

@@ -1,3 +1,4 @@
+import { telegramAccountDb } from './test-fixtures/telegram-account';
 import { describe, expect, it, vi, afterEach } from 'vitest';
 import { discussionAnchorKey, personalDiscussionId, PERSONAL_DISCUSSION_TITLE } from '../../shared/discussion-anchor';
 import { handleDiscussionR2MediaRoute, signDiscussionR2Get } from './discussion-media-r2';
@@ -33,6 +34,7 @@ async function telegramInitData(userId: number): Promise<string> {
 }
 
 const env = () => ({
+  DB_BINDING: telegramAccountDb(100500, 200600, 300700),
   TELEGRAM_BOT_TOKEN: secret,
   R2_BINDING_DISCUSSION_MEDIA: { head } as unknown as R2Bucket,
   DEXIE_CLOUD_REMINDER_CLIENT_ID: 'test-reader',

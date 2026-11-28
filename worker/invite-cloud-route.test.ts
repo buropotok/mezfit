@@ -1,3 +1,4 @@
+import { accountMappingRow } from './lib/test-fixtures/telegram-account';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import worker from './index';
 import { validateTelegramInitData } from './lib/telegram';
@@ -38,8 +39,14 @@ function fixture() {
   };
 
   const prepare = vi.fn((sql: string) => ({
-    bind: (..._args: unknown[]) => ({
+    bind: (...args: unknown[]) => ({
       first: async () => {
+        if (sql.includes('JOIN password_credentials AS credentials')) {
+          return accountMappingRow(sql, args[0], [
+            { telegramId: 101, userId: 101, appUserId: 1 },
+            { telegramId: Number(actor.telegram_user_id), userId: Number(actor.telegram_user_id), appUserId: actor.id },
+          ]);
+        }
         if (sql.includes('FROM app_user') && sql.includes('WHERE telegram_user_id = ?')) {
           return actor;
         }

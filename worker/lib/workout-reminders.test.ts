@@ -1,3 +1,4 @@
+import { accountMappingRow } from './test-fixtures/telegram-account';
 import { describe, expect, it, vi } from 'vitest';
 import { reminderRecipients, sendWorkoutReminders } from './workout-reminders';
 import type { WorkoutReminderEnv } from './workout-reminders';
@@ -95,7 +96,12 @@ describe('personal Cron reminder delivery', () => {
     const ledger = new Map<string, { status: string; attempts: number }>();
     const prepare = (sql: string) => ({
       bind: (...args: unknown[]) => ({
-        all: async () => ({ results: [{ role: 'coach' }] }),
+        first: async () => accountMappingRow(sql, args[0], [{ telegramId: 123, userId: 123, appUserId: 7 }]),
+        all: async () => {
+          expect(sql).toBe('SELECT role FROM user_role WHERE user_id = ?');
+          expect(args).toEqual([7]);
+          return { results: [{ role: 'coach' }] };
+        },
         run: async () => {
           if (sql.includes('INSERT OR IGNORE INTO workout_reminder_delivery')) {
             const key = String(args[0]);
@@ -194,6 +200,10 @@ describe('shared-workout delivery integration', () => {
     const sent = new Set<string>();
     const prepare = (sql: string) => ({
       bind: (...args: unknown[]) => ({
+        first: async () => accountMappingRow(sql, args[0], [
+          { telegramId: 123, userId: 123, appUserId: 1 },
+          { telegramId: 456, userId: 456, appUserId: 2 },
+        ]),
         run: async () => {
           if (sql.includes('INSERT OR IGNORE INTO workout_reminder_delivery')) {
             return { meta: { changes: 1 } };

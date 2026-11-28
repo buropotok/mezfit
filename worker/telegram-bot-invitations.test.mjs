@@ -75,7 +75,7 @@ function assertNoRegistration() {
   expect(count('app_user')).toBe(1);
   expect(count('coach_client')).toBe(0);
   expect(count('user_role')).toBe(1);
-  expect(count('account_replication_outbox')).toBe(0);
+  expect(row("SELECT count(*) AS n FROM account_replication_outbox WHERE telegram_user_id <> '101'").n).toBe(0);
   expect(provisionInviteMembership).not.toHaveBeenCalled();
   expect(replicate).not.toHaveBeenCalled();
 }
@@ -86,7 +86,8 @@ beforeEach(async () => {
   db = new DatabaseSync(':memory:');
   const migrations = ['0001_users_and_roles.sql', '0002_coach_client_links.sql',
     '0029_reusable_client_invites.sql', '0033_account_replication_outbox.sql',
-    '0034_account_replication_diagnostics.sql', '0035_telegram_invite_consent.sql'];
+    '0034_account_replication_diagnostics.sql', '0035_telegram_invite_consent.sql',
+    '0036_password_credentials.sql', '0037_unify_account_replication.sql'];
   for (const migration of migrations) {
     if (migration.startsWith('0033')) {
       run("INSERT INTO app_user (telegram_user_id, first_name, last_name) VALUES ('101', 'Иванов', 'Иван')");
@@ -96,6 +97,10 @@ beforeEach(async () => {
     }
     db.exec(readFileSync(new URL('../migrations/' + migration, import.meta.url), 'utf8'));
   }
+
+  run('INSERT INTO password_credentials (user_id, app_user_id) VALUES (101, 1)');
+  // The trainer was already deployed before this fixture's invitation.
+  run("UPDATE account_replication_outbox SET full_ack_revision = revision, next_attempt_at = NULL WHERE telegram_user_id = '101'");
 
   nextId = 0;
   beforeBatch = () => {};
@@ -271,19 +276,20 @@ describe('Telegram bot invitations', () => {
       expect(client).toBe('202');
       expect(names).toEqual({ coach: 'Иванов Иван', client: 'Клиент' });
       expect(count('coach_client')).toBe(0);
-      expect(outbox().revision).toBe(1);
+      expect(outbox()).toMatchObject({ revision: 2, full_snapshot: 1 });
       expect(notification.mock.calls.at(-1)[0]).toBe('answerCallbackQuery');
       return { realmId: 'rlmtest' };
     });
     const update = callback(accept);
     expect((await send(update)).status).toBe(200);
     expect(row("SELECT status FROM coach_client").status).toBe('active');
-    expect(outbox()).toMatchObject({ revision: 2, next_attempt_at: null });
+    expect(outbox()).toMatchObject({ revision: 3, next_attempt_at: null, full_ack_revision: 3 });
     expect(replicate).toHaveBeenCalledWith({
-      revision: 2, roles: ['client'], user: {
+      revision: 3, roles: ['client'], user: {
         id: 2, telegramUserId: '202', firstName: 'Клиент', languageCode: 'ru',
         lastName: null, username: null, photoUrl: null, isPremium: false,
       },
+      identity: { userId: '202', telegramId: '202', login: null, passHash: null, state: 'active' },
     });
     expect(latestMessage().reply_markup.inline_keyboard[0][0].url).toBe('https://mezfit.online/');
     await send(update);
@@ -293,17 +299,32 @@ describe('Telegram bot invitations', () => {
     expect(count('coach_client')).toBe(1);
   });
 
+  it('uses the permanent ID for membership and replica readiness without changing the Telegram recipient', async () => {
+    const internalId = '4503599627370600';
+    run("INSERT INTO app_user (telegram_user_id, first_name) VALUES ('202', 'Клиент')");
+    run('INSERT INTO password_credentials (user_id, app_user_id) VALUES (?, 2)', BigInt(internalId));
+
+    await send(callback((await show()).accept));
+
+    expect(provisionInviteMembership).toHaveBeenCalledWith(env, '101', internalId, expect.any(Function), expect.any(Object));
+    expect(replicate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      identity: expect.objectContaining({ userId: internalId, telegramId: '202', state: 'active' }),
+    }));
+    expect(outbox(internalId).full_ack_revision).toBe(outbox(internalId).revision);
+    expect(latestMessage()).toMatchObject({ chat_id: 202, text: expect.stringContaining('Приглашение принято!') });
+  });
+
   it('adds client to an existing coach when Yandex is temporarily unavailable', async () => {
     run("INSERT INTO app_user (telegram_user_id, first_name, photo_url) VALUES ('202', 'Сохранённое имя', 'saved')");
     run("INSERT INTO user_role VALUES (2, 'coach', CURRENT_TIMESTAMP)");
     replicate.mockRejectedValueOnce(Error('offline'));
     await send(callback((await show()).accept));
     expect(replicate).toHaveBeenCalledWith(expect.objectContaining({
-      revision: 3, roles: ['client', 'coach'],
+      revision: 4, roles: ['client', 'coach'],
       user: expect.objectContaining({ id: 2, firstName: 'Сохранённое имя', photoUrl: 'saved' }),
     }));
     expect(row("SELECT status FROM coach_client").status).toBe('active');
-    expect(outbox()).toMatchObject({ revision: 3, attempts: 1, last_error: 'REQUEST_FAILED' });
+    expect(outbox()).toMatchObject({ revision: 4, attempts: 1, last_error: 'REQUEST_FAILED' });
     expect(latestMessage().text).toContain('Подготавливаем доступ');
   });
 
@@ -324,6 +345,7 @@ describe('Telegram bot invitations', () => {
 
     run("INSERT INTO app_user (telegram_user_id, first_name) VALUES ('303', 'Тренер')");
     run("INSERT INTO user_role VALUES (3, 'coach', CURRENT_TIMESTAMP)");
+    run('INSERT INTO password_credentials (user_id, app_user_id) VALUES (303, 3)');
     const another = 'cd'.repeat(18);
     run("INSERT INTO coach_client_invite (coach_user_id, token_hash, expires_at) VALUES (3, ?, datetime('now', '+30 days'))",
       await sha256Hex(another));
@@ -331,7 +353,7 @@ describe('Telegram bot invitations', () => {
     expect(count('coach_client')).toBe(2);
     await send(callback((await show(404)).accept, 404));
     expect(count('coach_client')).toBe(3);
-    expect(outbox('404').revision).toBe(2);
+    expect(outbox('404')).toMatchObject({ revision: 3, full_snapshot: 1 });
   });
 
   it.each(['expired', 'revoked', 'self'])('checks %s invitation again at acceptance', async (kind) => {
@@ -356,7 +378,7 @@ describe('Telegram bot invitations', () => {
     };
     await send(callback(accept));
     expect(count('coach_client')).toBe(0);
-    expect(outbox().revision).toBe(1);
+    expect(outbox()).toMatchObject({ revision: 2, full_snapshot: 1 });
 
     beforeBatch = () => {};
     const update = callback(accept);
@@ -366,7 +388,7 @@ describe('Telegram bot invitations', () => {
     expect(count('coach_client')).toBe(1);
     expect((await send(update)).status).toBe(200);
     expect(provisionInviteMembership).toHaveBeenCalledTimes(3);
-    expect(outbox().revision).toBe(2);
+    expect(outbox().revision).toBe(3);
   });
 
   it('reports accepted and pending when D1 commits the batch but loses the response', async () => {
@@ -376,7 +398,7 @@ describe('Telegram bot invitations', () => {
     };
     await send(callback(accept));
     expect(count('coach_client')).toBe(1);
-    expect(outbox().revision).toBe(2);
+    expect(outbox().revision).toBe(3);
     expect(latestMessage().text).toContain('Приглашение принято. Подготавливаем доступ.');
   });
 
@@ -453,7 +475,7 @@ describe('Telegram bot invitations', () => {
       return Response.json({ status: 'applied', revision: snapshot.revision });
     });
     await send(callback(accept));
-    expect(outbox()).toMatchObject({ revision: 3, next_attempt_at: expect.any(Number) });
+    expect(outbox()).toMatchObject({ revision: 4, next_attempt_at: expect.any(Number) });
     expect(latestMessage().text).toContain('Подготавливаем доступ');
   });
 });
