@@ -74,7 +74,7 @@ jobs:
                           pool.retry_operation_sync(create_probe, retry_settings=ydb.RetrySettings(max_retries=0))
                           break
                       except ydb.issues.BadRequest as error:
-                          if "doesn't have storage pools" not in str(error) or monotonic() >= deadline:
+                          if "storage pools at all" not in str(error) or monotonic() >= deadline:
                               raise
                           sleep(2)
 
