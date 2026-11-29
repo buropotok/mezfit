@@ -12,23 +12,24 @@ interface ClientCoachContextValue {
 
 const ClientCoachContext = createContext<ClientCoachContextValue | null>(null);
 
-function storageKey(clientTelegramUserId: string): string {
-  return `mezfit.selectedCloudCoachUserId.${clientTelegramUserId}`;
+function storageKey(clientUserId: string): string {
+  return `mezfit.selectedCloudCoachUserId.${clientUserId}`;
 }
 
-function storedCoachUserId(clientTelegramUserId: string): string | null {
-  const stored = window.localStorage.getItem(storageKey(clientTelegramUserId));
+function storedCoachUserId(clientUserId: string): string | null {
+  const stored = window.localStorage.getItem(storageKey(clientUserId));
   return stored && /^tg:[1-9]\d*$/.test(stored) ? stored : null;
 }
 
 interface ClientCoachProviderProps {
-  clientTelegramUserId: string;
+  clientTelegramUserId?: string;
   enabled: boolean;
   children: ReactNode;
 }
 
 export function ClientCoachProvider({ clientTelegramUserId, enabled, children }: ClientCoachProviderProps) {
   const cloud = useCloudConnections();
+  const clientUserId = clientTelegramUserId ?? cloud?.actorUserId?.slice(3);
   const [selectedCoachUserId, setSelectedCoachUserId] = useState<string | null>(null);
   const coaches = useMemo(() => enabled ? cloud?.coaches ?? [] : [], [cloud?.coaches, enabled]);
   const status = !enabled ? 'idle' : cloud?.status ?? 'error';
@@ -39,24 +40,24 @@ export function ClientCoachProvider({ clientTelegramUserId, enabled, children }:
       setSelectedCoachUserId(null);
       return;
     }
-    if (status !== 'ready') return;
+    if (status !== 'ready' || !clientUserId) return;
     setSelectedCoachUserId((current) => {
       const available = (id: string | null): id is string =>
         id !== null && coaches.some((coach) => coach.userId === id);
       const next = available(current) ? current
-        : available(storedCoachUserId(clientTelegramUserId)) ? storedCoachUserId(clientTelegramUserId)
+        : available(storedCoachUserId(clientUserId)) ? storedCoachUserId(clientUserId)
           : coaches[0]?.userId ?? null;
-      if (next === null) window.localStorage.removeItem(storageKey(clientTelegramUserId));
-      else window.localStorage.setItem(storageKey(clientTelegramUserId), next);
+      if (next === null) window.localStorage.removeItem(storageKey(clientUserId));
+      else window.localStorage.setItem(storageKey(clientUserId), next);
       return next;
     });
-  }, [clientTelegramUserId, coaches, enabled, status]);
+  }, [clientUserId, coaches, enabled, status]);
 
   const selectCoach = useCallback((coachUserId: string) => {
-    if (!coaches.some((coach) => coach.userId === coachUserId)) return;
+    if (!clientUserId || !coaches.some((coach) => coach.userId === coachUserId)) return;
     setSelectedCoachUserId(coachUserId);
-    window.localStorage.setItem(storageKey(clientTelegramUserId), coachUserId);
-  }, [clientTelegramUserId, coaches]);
+    window.localStorage.setItem(storageKey(clientUserId), coachUserId);
+  }, [clientUserId, coaches]);
 
   const refreshCoaches = useCallback(() => {
     if (enabled) void cloud?.refresh().catch(() => undefined);

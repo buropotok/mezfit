@@ -15,13 +15,13 @@ interface AssignedProgramsContextValue {
 const Context = createContext<AssignedProgramsContextValue | null>(null);
 
 export function AssignedProgramsProvider({
-  telegramUserId, initData, enabled, children,
-}: { telegramUserId: string; initData: string; enabled: boolean; children: ReactNode }) {
+  userId, initData, enabled, children,
+}: { userId: string; initData: string; enabled: boolean; children: ReactNode }) {
   const cloud = useCloudConnections();
   const [retryKey, setRetryKey] = useState(0);
   const repository = useMemo(
-    () => enabled && cloud ? new AssignedProgramsRepository(telegramUserId, initData, cloud.db) : null,
-    [telegramUserId, initData, enabled, cloud?.db, retryKey],
+    () => enabled && cloud ? new AssignedProgramsRepository(userId, initData, cloud.db) : null,
+    [userId, initData, enabled, cloud?.db, retryKey],
   );
   const [plans, setPlans] = useState<CloudTrainingPlanRow[]>([]);
   const [status, setStatus] = useState<AssignedProgramsContextValue['status']>('loading');

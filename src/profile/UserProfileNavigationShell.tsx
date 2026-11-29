@@ -24,10 +24,11 @@ export function UserProfileNavigationShell({
   suppressInitialProfileOpen = false, initData = '', ...props
 }: UserProfileNavigationShellProps) {
   const cloud = useCloudConnections();
+  const userId = props.me.user.telegramUserId ?? props.me.user.userId;
   const enabled = props.activeRole === 'client' || props.destination === 'profile';
-  const repository = useMemo(() => enabled && cloud?.db && cloud.actorUserId === `tg:${props.me.user.telegramUserId}`
+  const repository = useMemo(() => enabled && cloud?.db && cloud.actorUserId === `tg:${userId}`
     ? new UserProfileRepository(cloud.db, cloud.actorUserId) : null,
-  [enabled, cloud?.db, cloud?.actorUserId, props.me.user.telegramUserId]);
+  [enabled, cloud?.db, cloud?.actorUserId, userId]);
   const [snapshot, setSnapshot] = useState<{
     repository: UserProfileRepository; profile: UserProfile | null; error: boolean; loaded: boolean;
   } | null>(null);
@@ -108,15 +109,15 @@ export function UserProfileNavigationShell({
   const actor = { name, photoUrl: props.me.user.photoUrl };
   const profileContext = useMemo<NavigationContext>(() => ({
     level: 1, title: 'Мой профиль', ...props.context,
-    scrollKey: `profile:${props.me.user.telegramUserId}:${props.activeRole}:${tab}`, restoreScroll: true,
-  }), [props.context, props.me.user.telegramUserId, props.activeRole, tab]);
+    scrollKey: `profile:${userId}:${props.activeRole}:${tab}`, restoreScroll: true,
+  }), [props.context, userId, props.activeRole, tab]);
   const navigation = showingProfile
     ? { ...(profileNavigation ?? profileContext), calendar: tab === 'history' ? historyCalendar : undefined }
     : props.context;
   return <ClientWorkoutNavigationShell {...props}
     context={navigation}>
     {showingProfile ? <ProfileDataProvider key={props.activeRole} tab={tab}
-      expectedActor={`tg:${props.me.user.telegramUserId}`}>
+      expectedActor={`tg:${userId}`}>
       <ProfileWorkspace view={{ kind: 'self', name }} tab={tab}
         onTabChange={next => { setTab(next); setProfileNavigation(null); }} basicsContent={basics}
         hideTabs={tab === 'exercises' && profileNavigation !== null}

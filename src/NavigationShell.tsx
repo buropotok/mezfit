@@ -225,8 +225,12 @@ function todayLocalDate(): LocalDate {
   return `${year}-${month}-${day}`;
 }
 
+type NavigationUser = Pick<MeResponse['user'], 'firstName' | 'lastName' | 'username' | 'photoUrl'> & (
+  { telegramUserId: string; userId?: never } | { telegramUserId: null; userId: string }
+);
+
 interface Props {
-  me: MeResponse;
+  me: { user: NavigationUser; roles: Role[] };
   activeRole: Role;
   /** Current coach from the client selection context; never inferred from the contact list. */
   selectedCoach?: CloudContact | null;
@@ -299,12 +303,12 @@ export function NavigationShell({
   children,
 }: Props) {
   const cloud = useCloudConnections();
-  const ownAvatarUserId = `tg:${me.user.telegramUserId}`;
+  const ownAvatarUserId = `tg:${me.user.telegramUserId ?? me.user.userId}`;
   const ownAvatarName = [me.user.firstName, me.user.lastName].filter(Boolean).join(' ');
   const ownAvatarContact = cloud?.selfAvatars?.find(contact =>
     contact.userId === ownAvatarUserId && (contact.avatarVersion || contact.userAvatar))
     ?? { userId: ownAvatarUserId, relationshipId: ownAvatarUserId,
-      telegramUserId: me.user.telegramUserId, displayName: me.user.firstName };
+      telegramUserId: me.user.telegramUserId ?? undefined, displayName: me.user.firstName };
   const ownAvatarSrc = useCloudContactAvatarUrl(ownAvatarContact) ?? me.user.photoUrl ?? undefined;
   const coachAvatarSrc = useCloudContactAvatarUrl(activeRole === 'client' ? selectedCoach : null);
   const ownAvatar = <span style={{ width: '100%', height: '100%', display: 'grid', placeItems: 'center' }}>

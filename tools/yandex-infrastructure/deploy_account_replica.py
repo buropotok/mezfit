@@ -21,10 +21,10 @@ from deploy_browser_auth import (
     function_version_list, has_gateway_invoker, request_api, select_tagged_version, source_package,
 )
 from web_hosting import (
-    ACCOUNT_REPLICA_PATH, ACCOUNT_REPLICA_TAG, DEXIE_TOKEN_PATH, DEXIE_TOKEN_TAG, FUNCTIONS, GATEWAYS,
+    ACCOUNT_REPLICA_PATH, ACCOUNT_REPLICA_TAG, DEXIE_TOKEN_PATH, DEXIE_TOKEN_TAG, FUNCTIONS, GATEWAYS, PASSWORD_LOGIN_PATH,
     LOGIN_URL_PATH, LOGIN_URL_TAG, NAME_ACCOUNT_REPLICA_FUNCTION, NAME_BROWSER_AUTH_FUNCTION,
     NAME_GATEWAY, OPERATIONS, WebHostingError, NoRedirect, account_replica_route, await_operation, bucket_name,
-    browser_login_url_route, checked_gateway_spec, choose, normalize_gateway_readback, paged_list, resource_id, verified_gateway_domains,
+    browser_login_url_route, browser_password_login_route, checked_gateway_spec, choose, normalize_gateway_readback, paged_list, resource_id, verified_gateway_domains,
 )
 
 SITE = "ACCOUNT_REPLICA"
@@ -262,23 +262,23 @@ def gateway_state(api, folder):
     return gateway, spec
 
 
-def configure_route(api, patch, folder, gateway, original, route):
+def configure_route(api, patch, folder, gateway, original, route, *, path=ACCOUNT_REPLICA_PATH):
     fresh, specification = gateway_state(api, folder)
     if fresh["id"] != gateway["id"] or fresh["domain"] != gateway["domain"] or specification != original:
         raise WebHostingError("Gateway changed concurrently; retry after inspection.")
-    if specification["paths"].get(ACCOUNT_REPLICA_PATH) == route:
+    if specification["paths"].get(path) == route:
         return
     domains = verified_gateway_domains(fresh, folder, api)
     specification = normalize_gateway_readback(specification, fresh["domain"], domains)
-    specification["paths"][ACCOUNT_REPLICA_PATH] = route
-    label = "Add exact POST account replica route"
+    specification["paths"][path] = route
+    label = f"Add exact POST {path} route"
     await_operation(api, patch(f"{GATEWAYS}/{gateway['id']}", label, {
         "updateMask": "openapiSpec", "openapiSpec": json.dumps(specification, separators=(",", ":")),
     }), label)
     after, readback = gateway_state(api, folder)
     if (after["id"] != gateway["id"] or after["domain"] != gateway["domain"]
-            or readback["paths"].get(ACCOUNT_REPLICA_PATH) != route):
-        raise WebHostingError("Account replica Gateway route failed readback.")
+            or readback["paths"].get(path) != route):
+        raise WebHostingError(f"Gateway route {path} failed readback.")
     # The service may enrich the OpenAPI metadata after an update.
     if (verified_gateway_domains(after, folder, api) != domains
             or normalize_gateway_readback(readback, after["domain"], domains) != specification):
@@ -369,6 +369,9 @@ def activate_browser_identity(api, folder, gateway, spec, deploy_sa, browser_sa,
         raise WebHostingError("Browser auth function does not have the approved private invocation binding.")
     serving = {tag: select_tagged_version(initial, tag) for tag in tags}
     candidates = {}
+    password_enabled = os.environ.get("MEZFIT_PASSWORD_AUTH_ENABLED", "") or "false"
+    if password_enabled not in {"true", "false"}:
+        raise WebHostingError("MEZFIT_PASSWORD_AUTH_ENABLED must be true or false.")
     for tag, current in serving.items():
         if (not current or not resource_id(current.get("id")) or current.get("status") != "ACTIVE"
                 or current.get("runtime") != "nodejs22" or current.get("entrypoint") != "index.handler"
@@ -380,7 +383,8 @@ def activate_browser_identity(api, folder, gateway, spec, deploy_sa, browser_sa,
                 or not isinstance(current.get("executionTimeout"), str)):
             raise WebHostingError(f"Unexpected browser auth baseline for {tag}.")
         environment = {**current["environment"], "MEZFIT_BROWSER_YDB_IDENTITY_ENABLED": "true",
-                       "MEZFIT_BROWSER_ACCOUNT_YDB_PATH": database_path}
+                       "MEZFIT_BROWSER_ACCOUNT_YDB_PATH": database_path,
+                       "MEZFIT_PASSWORD_AUTH_ENABLED": password_enabled}
         if current.get("description") == fingerprint and current["environment"] == environment:
             candidates[tag] = current
             continue
@@ -423,6 +427,7 @@ def activate_browser_identity(api, folder, gateway, spec, deploy_sa, browser_sa,
            for tag, candidate in candidates.items()):
         raise WebHostingError("Browser account identity serving tags failed readback.")
     print("Browser account identity: read-only YDB lookup enabled on the serving versions.", flush=True)
+    return function_id
 
 
 def main():
@@ -504,7 +509,10 @@ def main():
     verify_unsigned_post(opener, gateway, folder, api)
     print("Account replica: schema and private runtime ready; exact Gateway POST verified (401 without caller secret).")
     if browser_runtime_id:
-        activate_browser_identity(api, folder, gateway, active_spec, deploy_sa, browser_runtime_id, endpoint, database_path)
+        browser_id = activate_browser_identity(
+            api, folder, gateway, active_spec, deploy_sa, browser_runtime_id, endpoint, database_path)
+        configure_route(api, patch, folder, gateway, active_spec,
+                        browser_password_login_route(browser_id, deploy_sa), path=PASSWORD_LOGIN_PATH)
 
 
 if __name__ == "__main__":

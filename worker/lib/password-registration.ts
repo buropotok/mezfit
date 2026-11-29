@@ -4,6 +4,7 @@ import { allocatePasswordUserId } from './password-credentials';
 
 export const PASSWORD_REGISTRATION_PATH = '/api/auth/password/register';
 const MAX_BODY_BYTES = 1024;
+const BROWSER_ORIGINS = new Set(['https://mezfit.online', 'https://mezfit.ru']);
 const ARGON2_MEMORY_KIB = 19 * 1024;
 
 function reply(status: number, body: object): Response {
@@ -55,7 +56,7 @@ function credentialConflict(error: unknown): string | undefined {
   return /UNIQUE constraint failed: password_credentials\.(login|user_id)\b/.exec(error.message + ' ' + cause)?.[1];
 }
 
-export async function registerPasswordAccount(
+async function createPasswordAccount(
   request: Request, env: Pick<Env, 'DB_BINDING' | 'MEZFIT_PASSWORD_AUTH_ENABLED'>,
 ): Promise<Response> {
   if (env.MEZFIT_PASSWORD_AUTH_ENABLED !== 'true') return reply(404, { error: 'NOT_FOUND' });
@@ -92,4 +93,28 @@ export async function registerPasswordAccount(
     if (credentialConflict(error) === 'login') return reply(409, { error: 'LOGIN_TAKEN' });
     return reply(503, { error: 'REGISTRATION_UNAVAILABLE' });
   }
+}
+
+export async function registerPasswordAccount(
+  request: Request, env: Pick<Env, 'DB_BINDING' | 'MEZFIT_PASSWORD_AUTH_ENABLED'>,
+): Promise<Response> {
+  const origin = request.headers.get('Origin');
+  if (!origin) return createPasswordAccount(request, env);
+  if (!BROWSER_ORIGINS.has(origin) && origin !== new URL(request.url).origin) {
+    return reply(403, { error: 'ORIGIN_MISMATCH' });
+  }
+
+  if (request.method === 'OPTIONS') {
+    return new Response(null, { status: 204, headers: {
+      'Access-Control-Allow-Origin': origin,
+      'Access-Control-Allow-Methods': 'POST',
+      'Access-Control-Allow-Headers': 'Content-Type',
+      'Vary': 'Origin',
+    } });
+  }
+
+  const response = await createPasswordAccount(request, env);
+  response.headers.set('Access-Control-Allow-Origin', origin);
+  response.headers.set('Vary', 'Origin');
+  return response;
 }

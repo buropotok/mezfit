@@ -17,7 +17,7 @@ export function DiscussionsProvider({ role, details = true, children }: { role: 
   useEffect(() => {
     const accountId = cloud?.actorUserId;
     const db = cloud?.db;
-    if (!accountId || !db) return;
+    if (!accountId || !db || cloud?.browserSession) return;
     const recover = () => {
       if (document.visibilityState !== 'hidden') {
         void resumeMediaReplicaUploads(accountId, key => isLocallyPublishedDiscussionPhoto(db, accountId, key));
@@ -30,7 +30,7 @@ export function DiscussionsProvider({ role, details = true, children }: { role: 
       window.removeEventListener('online', recover);
       document.removeEventListener('visibilitychange', recover);
     };
-  }, [cloud?.actorUserId, cloud?.db]);
+  }, [cloud?.actorUserId, cloud?.db, cloud?.browserSession]);
   const [revision, setRevision] = useState(0);
   const realmKey = JSON.stringify([...new Set((contacts ?? []).map(contact => contact.relationshipId))].sort());
   const realmIds = useMemo<string[]>(() => JSON.parse(realmKey), [realmKey]);

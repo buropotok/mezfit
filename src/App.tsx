@@ -8,6 +8,7 @@ import {
   addRole,
   getCurrentInvite,
   getMe,
+  logoutBrowserSession,
   dismissOpenedTelegramNotification,
   type ClientInvitePreview,
   type MeResponse,
@@ -45,6 +46,7 @@ import { ClientInviteEntry, isClientInviteStartParam } from './invite/ClientInvi
 import { BotStartScreen } from './invite/BotStartScreen';
 import { Button as KonstaButton } from 'konsta/react';
 import { Button, GlassSurfaceProvider, Text } from './ui';
+import type { PasswordBrowserIdentity } from './auth/browserSession';
 import { BrowserTelegramLogin } from './auth/BrowserTelegramLogin';
 import { ClientWorkoutProvider } from './workout/ClientWorkoutContext';
 import { PlannedWorkoutStartProvider } from './workout/PlannedWorkoutStartContext';
@@ -63,11 +65,13 @@ type State =
   | { status: 'loading' }
   | { status: 'outside-telegram' }
   | { status: 'needs-role'; initData: string; startParam: string | null; me: MeResponse }
-  | { status: 'ready'; initData: string; startParam: string | null; me: MeResponse; activeRole: Role }
+  | { status: 'ready'; initData: string; startParam: string | null; me: MeResponse; activeRole: Role; password?: never }
+  | { status: 'ready'; initData?: never; startParam: null; me?: never; activeRole: Role; password: PasswordBrowserIdentity }
   | { status: 'error'; message: string };
 
 type Action =
   | { type: 'outside-telegram' }
+  | { type: 'password-session'; identity: PasswordBrowserIdentity }
   | { type: 'loaded'; initData: string; startParam: string | null; me: MeResponse; preferredRole?: Role }
   | { type: 'switch-role'; role: Role }
   | { type: 'error'; message: string };
@@ -83,6 +87,8 @@ function reducer(state: State, action: Action): State {
   switch (action.type) {
     case 'outside-telegram':
       return { status: 'outside-telegram' };
+    case 'password-session':
+      return { status: 'ready', startParam: null, activeRole: action.identity.role, password: action.identity };
     case 'loaded': {
       const activeRole = resolveActiveRole(action.me.roles, action.preferredRole);
       if (!activeRole) return {
@@ -100,7 +106,7 @@ function reducer(state: State, action: Action): State {
       };
     }
     case 'switch-role':
-      if (state.status !== 'ready' || !state.me.roles.includes(action.role)) return state;
+      if (state.status !== 'ready' || !state.me?.roles.includes(action.role)) return state;
       window.localStorage.setItem(ROLE_STORAGE_KEY, action.role);
       return { ...state, activeRole: action.role };
     case 'error':
@@ -129,7 +135,7 @@ function ClientShell({
   onInviteAccepted,
 }: {
   initData: string;
-  currentUserId: number;
+  currentUserId?: number;
   notificationMessageId?: string | null;
   onNotificationOpened: () => void;
   actor?: ProgramActor;
@@ -150,7 +156,7 @@ function ClientShell({
     setMessage('');
     // The signed initData can still contain the accepted invite's start_param.
     // Do not ask the Worker to resolve it again after this launch intent is consumed.
-    if (!isClientInviteStartParam(startParam)) {
+    if (!initData || !isClientInviteStartParam(startParam)) {
       setInvite(null);
       return () => { cancelled = true; };
     }
@@ -165,6 +171,7 @@ function ClientShell({
   }, [initData, startParam, inviteRetryKey]);
 
   const accept = async () => {
+    if (!initData) return;
     setBusy(true);
     setMessage('');
     try {
@@ -245,7 +252,16 @@ function ClientCoachAwareNavigationShell(props: ComponentProps<typeof UserProfil
 }
 
 export function App() {
+  const [sessionKey, setSessionKey] = useState(0);
+  return <AppSession key={sessionKey} onSignedOut={() => setSessionKey(key => key + 1)} />;
+}
+
+function AppSession({ onSignedOut }: { onSignedOut: () => void }) {
   const [state, dispatch] = useReducer(reducer, { status: 'loading' });
+  const [logoutState, setLogoutState] = useState<'idle' | 'pending' | 'error'>('idle');
+  const openPasswordWorkspace = useCallback((identity: PasswordBrowserIdentity) => {
+    dispatch({ type: 'password-session', identity });
+  }, []);
   const [dismissedInviteParam, setDismissedInviteParam] = useState<string | null>(null);
   const [pendingActivationFor, setPendingActivationFor] = useState<string | null>(null);
   const [notificationOccurrenceId, setNotificationOccurrenceId] = useState<string | null>(null);
@@ -375,7 +391,7 @@ export function App() {
   if (state.status === 'loading') return <main className="center"><p>Подключаем Mezfit…</p></main>;
 
   if (state.status === 'outside-telegram') {
-    return <BrowserTelegramLogin />;
+    return <BrowserTelegramLogin onPasswordSession={openPasswordWorkspace} />;
   }
 
   if (state.status === 'error') {
@@ -396,7 +412,7 @@ export function App() {
   // for an account that has not selected a role yet.
   const inviteStartParam = (state.status === 'needs-role' || state.status === 'ready')
     && isClientInviteStartParam(state.startParam) ? state.startParam : null;
-  if (inviteStartParam && inviteStartParam !== dismissedInviteParam
+  if (state.me && state.initData && inviteStartParam && inviteStartParam !== dismissedInviteParam
     && (state.status === 'needs-role' || state.activeRole !== 'client')) {
     const { initData, me } = state;
     return (
@@ -452,6 +468,30 @@ export function App() {
     );
   }
 
+  const { password } = state;
+  const initData = state.initData ?? '';
+  const telegramUserId = state.me?.user.telegramUserId;
+  const userId = state.password ? state.password.userId : state.me.user.telegramUserId;
+  const navigationProfile = state.password ? {
+    user: { telegramUserId: null, userId, firstName: state.password.name, lastName: null, photoUrl: null, username: null },
+    roles: [state.activeRole],
+  } : state.me;
+  const { firstName, lastName, photoUrl } = navigationProfile.user;
+  const actor = { name: [firstName, lastName].filter(Boolean).join(' '), photoUrl };
+
+  async function signOut() {
+    if (logoutState === 'pending') return;
+    setLogoutState('pending');
+    try {
+      await logoutBrowserSession();
+      // A fresh app instance drops the account's subscriptions and screen
+      // state while keeping the IndexedDB data for the next login.
+      onSignedOut();
+    } catch {
+      setLogoutState('error');
+    }
+  }
+
   const destination = state.activeRole === 'coach' ? coachDestination : clientDestination;
   const changeDestination = (next: AppDestination) => {
     if (next !== 'clients') setRequestedAvatarClient(null);
@@ -476,12 +516,12 @@ export function App() {
       setClientDestination(next);
     }
   };
-  const openAvatarProfile = (userId: string) => {
-    if (avatarProfileDestination(state.activeRole, `tg:${state.me.user.telegramUserId}`, userId) === 'profile') {
+  const openAvatarProfile = (peerUserId: string) => {
+    if (avatarProfileDestination(state.activeRole, `tg:${userId}`, peerUserId) === 'profile') {
       changeDestination('profile');
       return;
     }
-    setRequestedAvatarClient(current => ({ userId, requestId: (current?.requestId ?? 0) + 1 }));
+    setRequestedAvatarClient(current => ({ userId: peerUserId, requestId: (current?.requestId ?? 0) + 1 }));
     changeDestination('clients');
   };
   const switchRole = (role: Role) => {
@@ -501,17 +541,16 @@ export function App() {
   return (
     <GlassSurfaceProvider blur={glassSettings.blur} optics={glassSettings.optics}>
       <HomeScreenInstallToast />
-      <CloudConnectionsProvider
-        key={state.me.user.telegramUserId}
-        telegramUserId={state.me.user.telegramUserId}
-        initData={state.initData}
-      >
-      {state.activeRole === 'client'
-        && (pendingActivationFor === state.me.user.telegramUserId
-          || window.localStorage.getItem(activationPendingKey(state.me.user.telegramUserId)) === '1') ? (
-        <BotStartScreen initData={state.initData} onActivated={() => {
-          window.localStorage.removeItem(activationPendingKey(state.me.user.telegramUserId));
-          setPendingActivationFor(current => current === state.me.user.telegramUserId ? null : current);
+      <CloudConnectionsProvider key={userId}
+        {...(state.password
+          ? { browserUserId: state.password.userId }
+          : { telegramUserId: state.me.user.telegramUserId, initData: state.initData })}>
+      {telegramUserId && state.activeRole === 'client'
+        && (pendingActivationFor === telegramUserId
+          || window.localStorage.getItem(activationPendingKey(telegramUserId)) === '1') ? (
+        <BotStartScreen initData={initData} onActivated={() => {
+          window.localStorage.removeItem(activationPendingKey(telegramUserId));
+          setPendingActivationFor(current => current === telegramUserId ? null : current);
           // The Telegram deep link can survive a WebView restart. Do not
           // reopen an already accepted invite when activation is confirmed.
           if (isClientInviteStartParam(state.startParam)) setDismissedInviteParam(state.startParam);
@@ -523,13 +562,13 @@ export function App() {
       <PublicExerciseMediaPrefetch />
       <WorkedMuscleAssetsPrefetch />
       <ClientCoachProvider
-        clientTelegramUserId={state.me.user.telegramUserId}
+        clientTelegramUserId={telegramUserId}
         enabled={state.activeRole === 'client'}
       >
         <AssignedProgramsProvider
-          key={state.me.user.telegramUserId}
-          telegramUserId={state.me.user.telegramUserId}
-          initData={state.initData}
+          key={userId}
+          userId={userId}
+          initData={initData}
           enabled={CLOUD_ASSIGNED_PROGRAMS_ENABLED && destination === 'programs'}
         >
         <SchedulePlanningContext.Provider value={{
@@ -544,11 +583,11 @@ export function App() {
         <PlannedWorkoutStartProvider role={state.activeRole} enabled={destination === 'today' || destination === 'training' || destination === 'programs' || destination === 'clients'} onStarted={() => { setRequestedScheduleDraftId(null); changeDestination('training'); }}>
         <WorkoutCompletionProvider enabled={state.activeRole === 'coach' && (destination === 'today' || destination === 'training')}
           scope={state.activeRole + ':' + destination} onNavigationContextChange={setCompletionNavigation}>
-        <DiscussionsProvider key={state.activeRole + state.me.user.telegramUserId} role={state.activeRole}
+        <DiscussionsProvider key={state.activeRole + userId} role={state.activeRole}
           details={destination === 'discussions' || destination === 'clients'}>
         <ClientCoachAwareNavigationShell
-          initData={state.initData}
-          me={state.me}
+          initData={initData}
+          me={navigationProfile}
           activeRole={state.activeRole}
           suppressInitialProfileOpen={state.activeRole === 'client' && isClientInviteStartParam(state.startParam)}
           destination={destination}
@@ -561,12 +600,12 @@ export function App() {
           previewWidth={previewWidth}
         >
           {destination === 'training' && state.activeRole === 'coach' ? (
-            <CoachAdHocWorkoutsScreen initData={state.initData}
-              actor={{ name: [state.me.user.firstName, state.me.user.lastName].filter(Boolean).join(' '), photoUrl: state.me.user.photoUrl }}
+            <CoachAdHocWorkoutsScreen initData={initData}
+              actor={actor}
               onNavigationContextChange={handleNavigationContextChange} />
           ) : destination === 'training' ? (
-            <ClientSharedWorkoutScreen initData={state.initData}
-              actor={{ name: [state.me.user.firstName, state.me.user.lastName].filter(Boolean).join(' '), photoUrl: state.me.user.photoUrl }}
+            <ClientSharedWorkoutScreen initData={initData}
+              actor={actor}
               onNavigationContextChange={handleNavigationContextChange} />
           ) : destination === 'settings' ? (
           <SettingsPage
@@ -584,11 +623,12 @@ export function App() {
             onScreenDiagnosticsDeepLinkConsumed={() => setInitialScreenDiagnosticsOpen(false)}
             previewWidth={previewWidth}
             onPreviewWidthChange={setPreviewWidth}
+            browserLogout={password ? { state: logoutState, onClick: () => void signOut() } : undefined}
           />
         ) : state.activeRole === 'coach' ? (
           <CoachShell
-            actor={{ name: [state.me.user.firstName, state.me.user.lastName].filter(Boolean).join(' '), photoUrl: state.me.user.photoUrl }}
-            initData={state.initData}
+            actor={actor}
+            initData={initData}
             destination={coachDestination}
             requestedAvatarClient={requestedAvatarClient}
             notificationMessageId={notificationMessageId}
@@ -597,9 +637,9 @@ export function App() {
           />
         ) : (
           <ClientShell
-            initData={state.initData}
-            currentUserId={state.me.user.id}
-            actor={{ name: [state.me.user.firstName, state.me.user.lastName].filter(Boolean).join(' '), photoUrl: state.me.user.photoUrl }}
+            initData={initData}
+            currentUserId={state.me?.user.id}
+            actor={actor}
             startParam={isScreenDiagnosticsStartParam(state.startParam)
               || dismissedInviteParam === state.startParam ? null : state.startParam}
             destination={clientDestination}
@@ -607,9 +647,10 @@ export function App() {
             onNotificationOpened={clearNotificationMessage}
             onNavigationContextChange={handleNavigationContextChange}
             onInviteAccepted={() => {
+              if (!telegramUserId) return;
               if (isClientInviteStartParam(state.startParam)) setDismissedInviteParam(state.startParam);
-              window.localStorage.setItem(activationPendingKey(state.me.user.telegramUserId), '1');
-              setPendingActivationFor(state.me.user.telegramUserId);
+              window.localStorage.setItem(activationPendingKey(telegramUserId), '1');
+              setPendingActivationFor(telegramUserId);
             }}
           />
           )}

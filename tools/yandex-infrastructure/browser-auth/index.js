@@ -746,7 +746,9 @@ function tokenExchangeFailure(stage, status = null) {
 
 async function dexieTokens(event, config, host) {
   if (!checkOrigin(event, host)) return tokenError(403, 'ORIGIN_MISMATCH', 'Forbidden origin');
-  const identity = verifiedSession(event, config, host, epoch());
+  const now = epoch();
+  const password = passwordSession(event, config, host, now);
+  const identity = password ?? verifiedSession(event, config, host, now);
   if (!identity) return tokenError(401, 'UNAUTHORIZED', 'Browser authentication required');
 
   let body;
@@ -768,9 +770,9 @@ async function dexieTokens(event, config, host) {
     return tokenError(503, 'DEXIE_CLOUD_UNAVAILABLE', 'Cloud authentication is not configured');
   }
 
-  const profile = await verifiedProfileForSession(identity, config);
+  const profile = password ?? await verifiedProfileForSession(identity, config);
   if (!profile) return tokenError(503, 'DEXIE_CLOUD_UNAVAILABLE', 'Cloud authentication failed');
-  const subject = 'tg:' + (accountMappingEnabled() ? profile.userId : identity.telegramUserId);
+  const subject = 'tg:' + (password || accountMappingEnabled() ? profile.userId : identity.telegramUserId);
   let upstream;
   try {
     upstream = await fetch(dbUrl + '/token', {
@@ -784,7 +786,7 @@ async function dexieTokens(event, config, host) {
         public_key: body.public_key,
         client_id: clientId,
         client_secret: clientSecret,
-        claims: { sub: subject, name: typeof identity.name === 'string' ? identity.name : '' },
+        claims: { sub: subject, name: password?.login ?? (typeof identity.name === 'string' ? identity.name : '') },
       }),
     });
   } catch {
