@@ -13,11 +13,13 @@ interface FitnessProgramerState {
 const initial: FitnessProgramerState = { exercises: null, error: false };
 const catalogueContext = createContext<FitnessProgramerState>(initial);
 const mediaContext = createContext<FitnessProgramerMedia | null>(null);
+const browserMediaContext = createContext(false);
 
-export function FitnessProgramerProvider({ children, db, cloudError }: {
+export function FitnessProgramerProvider({ children, db, cloudError, browserSession = false }: {
   children: ReactNode;
   db: MezfitCloudDatabase;
   cloudError: boolean;
+  browserSession?: boolean;
 }) {
   const repository = useMemo(() => db.publicFitnessProgramerExercises
     ? new FitnessProgramerCatalogueRepository(db) : null, [db]);
@@ -28,7 +30,7 @@ export function FitnessProgramerProvider({ children, db, cloudError }: {
   useEffect(() => {
     if (!repository) return undefined;
     let active = true;
-    const media = new FitnessProgramerMedia(repository);
+    const media = new FitnessProgramerMedia(repository, browserSession);
     setSession({ repository, media, state: initial });
     const catalogue = repository.observe(exercises => {
       if (!active) return;
@@ -49,7 +51,7 @@ export function FitnessProgramerProvider({ children, db, cloudError }: {
       document.removeEventListener('visibilitychange', resume);
       media.close();
     };
-  }, [repository]);
+  }, [repository, browserSession]);
 
   const current = session?.repository === repository ? session : null;
   const state = current?.state ?? initial;
@@ -58,8 +60,14 @@ export function FitnessProgramerProvider({ children, db, cloudError }: {
     error: state.error || (cloudError && !state.exercises),
     retry: repository ? () => { void db.cloud.sync({ purpose: 'pull', wait: true }).catch(() => {}); } : undefined,
   }}>
-    <mediaContext.Provider value={current?.media ?? null}>{children}</mediaContext.Provider>
+    <browserMediaContext.Provider value={browserSession}>
+      <mediaContext.Provider value={current?.media ?? null}>{children}</mediaContext.Provider>
+    </browserMediaContext.Provider>
   </catalogueContext.Provider>;
+}
+
+export function useExerciseMediaBrowserMode() {
+  return useContext(browserMediaContext);
 }
 
 export function useFitnessProgramerCatalogue() {
