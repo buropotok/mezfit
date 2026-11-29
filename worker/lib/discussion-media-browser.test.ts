@@ -15,6 +15,7 @@ const base64url = (bytes: ArrayBuffer) => btoa(String.fromCharCode(...new Uint8A
 
 async function fixture() {
   const keys = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+  if (!('privateKey' in keys) || !('publicKey' in keys)) throw new Error('Expected ECDSA key pair');
   const prefix = await discussionMediaSenderPrefix(actorId);
   const storageKey = `mvp-media/${prefix}/${'a'.repeat(64)}`;
   const head = vi.fn(async () => ({ size: 6, httpMetadata: { contentType: 'audio/ogg' } }));
