@@ -1,5 +1,6 @@
 import { uploadDirectMedia, directMediaUrl, validateDirectMedia, MediaUploadError, type UploadedMedia } from './directMediaUpload';
 import { isDiscussionMediaBackupEnabled } from './discussionMediaBackupPreference';
+import { discussionMediaUploadMatchesSession } from './discussionMediaAvailability';
 import { uploadCloudflareMedia } from './cloudflareMediaUpload';
 import type { DiscussionPhotoPreview } from '../../shared/discussion-attachment';
 import {
@@ -156,7 +157,7 @@ export async function resumeMediaReplicaUploads(
     const pending = await listIncompleteMediaReplicas(accountId);
     for (const task of pending) {
       if (!canResumeMediaReplicas()) break;
-      if (!directMediaUrl(task.storageKey)) continue;
+      if (!discussionMediaUploadMatchesSession(task.storageKey, task.mimeType, browserSession)) continue;
       const blob = await readDiscussionMedia(task);
       if (!blob) continue; // Evicted cache: do not claim replication is complete.
       const file = new File([blob], task.fileName, { type: task.mimeType });
