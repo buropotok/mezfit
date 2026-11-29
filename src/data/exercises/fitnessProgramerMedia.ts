@@ -1,4 +1,5 @@
 import Dexie, { type Table } from 'dexie';
+import { BASE2_YANDEX_MEDIA } from './browserExerciseMedia';
 import { isFitnessProgramerGifId } from '../../../shared/fitnessprogramer-id';
 import type { FitnessProgramerCatalogueRepository } from './fitnessProgramerCatalogue';
 
@@ -6,7 +7,6 @@ type Format = 'gif' | 'webp';
 type Job = { id: string; format: Format };
 type Show = (blob: Blob, format: Format) => void;
 const jobKey = ({ id, format }: Job) => id.slice('fitnessprogramer:gif:'.length) + '.' + format;
-const YANDEX = 'https://storage.yandexcloud.net/mezfit-comm-poc-20261106/exercises/base2/v1/';
 const R2 = '/api/exercise-media/base2/v1/';
 
 class PublicMediaCache extends Dexie {
@@ -18,10 +18,10 @@ class PublicMediaCache extends Dexie {
   }
 }
 
-export async function fetchFitnessProgramerMedia(job: Job, signal: AbortSignal): Promise<Blob | null> {
+export async function fetchFitnessProgramerMedia(job: Job, signal: AbortSignal, browserSession = false): Promise<Blob | null> {
   if (!isFitnessProgramerGifId(job.id)) return null;
   const key = jobKey(job);
-  for (const base of [YANDEX, R2]) {
+  for (const base of browserSession ? [BASE2_YANDEX_MEDIA] : [BASE2_YANDEX_MEDIA, R2]) {
     if (signal.aborted) return null;
     const controller = new AbortController();
     const abort = () => controller.abort();
@@ -68,7 +68,10 @@ export class FitnessProgramerMedia {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private readonly initialized: Promise<void>;
 
-  constructor(private readonly repository: Pick<FitnessProgramerCatalogueRepository, 'availableGifIds' | 'readLocalGif'>) {
+  constructor(
+    private readonly repository: Pick<FitnessProgramerCatalogueRepository, 'availableGifIds' | 'readLocalGif'>,
+    private readonly browserSession = false,
+  ) {
     this.initialized = Promise.all([
       this.cache.images.toCollection().primaryKeys().then(keys => { for (const key of keys) this.ready.add(key); }),
       repository.availableGifIds().then(ids => { for (const id of ids) this.legacy.add(id); }),
@@ -182,7 +185,7 @@ export class FitnessProgramerMedia {
     const signal = this.lifetime.signal;
     let blob = await this.cached(job);
     if (!blob && !signal.aborted) {
-      blob = await fetchFitnessProgramerMedia(job, signal);
+      blob = await fetchFitnessProgramerMedia(job, signal, this.browserSession);
       if (blob && !signal.aborted) {
         try { await this.cache.images.put({ key, blob }); this.ready.add(key); } catch { /* Show even if storage is full. */ }
       }

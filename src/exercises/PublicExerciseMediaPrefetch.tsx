@@ -3,20 +3,21 @@ import { useCloudConnections } from '../data/cloud/CloudConnectionsProvider';
 import { PublicExerciseCatalogueRepository } from '../data/exercises/publicExerciseCatalogue';
 import type { PublicExerciseRow } from '../data/exercises/publicExerciseTypes';
 import { publicExerciseMediaUrl } from './PublicExerciseMedia';
+import { resolveExerciseMediaReference } from '../data/exercises/browserExerciseMedia';
 
 /**
  * Warm the browser's HTTP image cache after login, before any catalogue page
  * mounts. Intentionally bounded to one GIF per category: preloading 1324 GIFs would waste bandwidth
- * and freeze mobile WebViews. Cache-Control on the versioned Worker URL is
+ * and freeze mobile WebViews. Cache-Control on the immutable media URL is
  * authoritative; no parallel IndexedDB media store is introduced.
  */
-export function initialExerciseMediaUrls(rows: PublicExerciseRow[], perCategory = 1): string[] {
+export function initialExerciseMediaUrls(rows: PublicExerciseRow[], perCategory = 1, browserSession = false): string[] {
   const counts = new Map<string, number>();
   const urls: string[] = [];
   for (const row of rows) {
     const used = counts.get(row.category) ?? 0;
     if (used >= perCategory) continue;
-    const url = publicExerciseMediaUrl(row);
+    const url = resolveExerciseMediaReference(publicExerciseMediaUrl(row), browserSession);
     if (!url) continue;
     urls.push(url);
     counts.set(row.category, used + 1);
@@ -43,6 +44,7 @@ export async function warmExerciseMedia(urls: string[], signal: AbortSignal, fet
 export function PublicExerciseMediaPrefetch() {
   const cloud = useCloudConnections();
   const db = cloud?.db;
+  const browserSession = cloud?.browserSession ?? false;
   const repository = useMemo(() => db ? new PublicExerciseCatalogueRepository(db) : null, [db]);
 
   useEffect(() => {
@@ -52,10 +54,10 @@ export function PublicExerciseMediaPrefetch() {
     const subscription = repository.observe((snapshot) => {
       if (started || snapshot.status !== 'ready' || controller.signal.aborted) return;
       started = true;
-      void warmExerciseMedia(initialExerciseMediaUrls(snapshot.exercises), controller.signal);
+      void warmExerciseMedia(initialExerciseMediaUrls(snapshot.exercises, 1, browserSession), controller.signal);
     }, () => undefined);
     return () => { controller.abort(); subscription.unsubscribe(); };
-  }, [repository]);
+  }, [repository, browserSession]);
 
   return null;
 }

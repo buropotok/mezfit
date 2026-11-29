@@ -1,5 +1,6 @@
 import { fitnessProgramerGifFromReference } from './data/exercises/fitnessProgramerCatalogue';
-import { useLocalFitnessProgramerGif } from './exercises/FitnessProgramerProvider';
+import { useExerciseMediaBrowserMode, useLocalFitnessProgramerGif } from './exercises/FitnessProgramerProvider';
+import { resolveExerciseMediaReference } from './data/exercises/browserExerciseMedia';
 import { useEffect, useState, type CSSProperties } from 'react';
 import type { ExerciseDefinition } from './api';
 import { exerciseDisplayName } from './exerciseLocalization';
@@ -35,7 +36,8 @@ export function ExerciseMedia({
   const reference = sourceUrl ?? exerciseMediaUrl(exercise);
   const gifId = fitnessProgramerGifFromReference(reference);
   const localGif = useLocalFitnessProgramerGif(gifId);
-  const mediaUrl = gifId ? localGif : reference;
+  const browserSession = useExerciseMediaBrowserMode();
+  const mediaUrl = gifId ? localGif : resolveExerciseMediaReference(reference, browserSession);
 
   useEffect(() => {
     setFailed(false);
