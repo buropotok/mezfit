@@ -497,12 +497,12 @@ export function SettingsPage({
     <section className="settings-page" aria-label="Диагностика Dexie Cloud">
       <GlassSurface component="section" wrapContent={false} preset="modalTuned" optics={false} blur={effectiveGlassBlur} shape={{ radius: 16 }} className="settings-page__section">
         <Text variant="title">Авторизация и синхронизация</Text>
-        {browserLogout && cloud?.browserSession && accountUserId ? (
+        {browserLogout && cloud?.browserSession ? (
           <>
             <Text variant="body">Синхронизация: {syncStatusLabel(cloud.syncStatus)}</Text>
             {cloud.syncStatus === 'error' && <Text variant="body">Код ошибки: {cloudSyncErrorCode(cloud.syncError)}</Text>}
             <Text variant="footnote" tone="muted">Проверка токена выполняется отдельно от текущей синхронизации. Успешная выдача токена не подтверждает доставку записей.</Text>
-            <BrowserDexieDiagnostic key={accountUserId} userId={accountUserId} disabled={browserLogout.state === 'pending'} />
+            <BrowserDexieDiagnostic key={cloud.actorUserId} identity={{ expectedSubject: cloud.actorUserId }} disabled={browserLogout.state === 'pending'} />
           </>
         ) : <Text variant="body">Браузерная сессия недоступна.</Text>}
       </GlassSurface>
