@@ -94,6 +94,20 @@ describe('account replication', () => {
     expect(outbox()).toMatchObject({ revision: 4, attempts: 0, next_attempt_at: expect.any(Number) });
   });
 
+  it('delivers a new snapshot when D1 is ahead of the Worker clock and honors retry backoff', async () => {
+    insertAccount();
+    vi.spyOn(Date, 'now').mockReturnValue(outbox().next_attempt_at - 1);
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const send = vi.fn().mockResolvedValue(Response.json({ status: 'applied', revision: 2 }));
+    vi.stubGlobal('fetch', send);
+
+    await deliverAccountReplicas(env, '101');
+    expect(outbox()).toMatchObject({ attempts: 1, last_error: 'INVALID_ACKNOWLEDGEMENT' });
+
+    await deliverAccountReplicas(env, '101');
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps the snapshot pending when the receiver redirects', async () => {
     insertAccount();
     vi.spyOn(console, 'warn').mockImplementation(() => {});
