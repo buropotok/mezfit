@@ -83,6 +83,7 @@ jobs:
           TELEGRAM_BOT_WEBHOOK_SECRET: ${{ secrets.TELEGRAM_BOT_WEBHOOK_SECRET }}
           TELEGRAM_BOT_INVITES_ENABLED: ${{ vars.TELEGRAM_BOT_INVITES_ENABLED }}
           TELEGRAM_BOT_LOGIN_URL_ENABLED: ${{ vars.TELEGRAM_BOT_LOGIN_URL_ENABLED }}
+          MEZFIT_MEDIA_DELEGATION_PUBLIC_KEY: ${{ vars.MEZFIT_MEDIA_DELEGATION_PUBLIC_KEY }}
         shell: bash
         run: |
           set -euo pipefail
@@ -131,6 +132,13 @@ jobs:
           deploy_args=(
             --var "TELEGRAM_BOT_LOGIN_URL_ENABLED:${TELEGRAM_BOT_LOGIN_URL_ENABLED:-false}"
           )
+          if [[ -n "$MEZFIT_MEDIA_DELEGATION_PUBLIC_KEY" ]]; then
+            if [[ ! "$MEZFIT_MEDIA_DELEGATION_PUBLIC_KEY" =~ ^[A-Za-z0-9_-]{80,160}$ ]]; then
+              echo "::error::Invalid media delegation public key format"
+              exit 1
+            fi
+            deploy_args+=(--var "MEZFIT_MEDIA_DELEGATION_PUBLIC_KEY:$MEZFIT_MEDIA_DELEGATION_PUBLIC_KEY")
+          fi
           if [[ -n "$MEZFIT_ACCOUNT_REPLICATION_SECRET" || -n "$TELEGRAM_BOT_WEBHOOK_SECRET" ]]; then
             secret_file=$(mktemp)
             trap 'rm -f "$secret_file"' EXIT
