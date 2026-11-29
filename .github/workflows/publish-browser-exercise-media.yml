@@ -40,6 +40,11 @@ jobs:
         uses: docker://ghcr.io/yc-actions/yc-iam-token-fed:1.0.0
         with:
           yc-sa-id: ${{ vars.YC_DEPLOY_SA_ID }}
+      - name: Configure and verify shared Yandex bucket policy and CORS
+        env:
+          YC_IAM_TOKEN: ${{ steps.yc_iam.outputs.token }}
+          YC_DEPLOY_SA_ID: ${{ vars.YC_DEPLOY_SA_ID }}
+        run: python tools/exercises/configure_browser_exercise_bucket.py
       - name: Publish Base 1 from GitHub and verify browser access to both bases
         env:
           YC_IAM_TOKEN: ${{ steps.yc_iam.outputs.token }}
