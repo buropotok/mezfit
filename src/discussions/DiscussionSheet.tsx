@@ -146,7 +146,7 @@ function OpenDiscussion({ repository, threadId, anchor, focusMessageId, onClose,
   const sessionMedia = discussionMediaAvailableForSession(browserSession);
   const browserMedia = Boolean(browserSession && sessionMedia);
   const supportsMedia = sessionMedia && repository.supportsMedia;
-  const media = useDiscussionMedia(repository, draft, !readOnly && Boolean(supportsMedia), browserMedia);
+  const media = useDiscussionMedia(repository, draft, !readOnly && sessionMedia, browserMedia);
   const sendRecordedVideo = useEffectEvent((file: File) => {
     void media.choose(file, { sendToThread: threadId });
   });
