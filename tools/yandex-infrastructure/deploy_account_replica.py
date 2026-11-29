@@ -355,13 +355,57 @@ def remove_legacy_identity_tags(api, function_id, versions):
     return remaining
 
 
-def matches_browser_version(version, fields):
-    return (
-        resource_id(version.get("id"))
-        and version.get("status") == "ACTIVE"
-        and all(version.get(key) == value for key, value in fields.items())
-        and all(not version.get(key) for key in BROWSER_VERSION_OPTIONS if key not in fields)
-    )
+def default_browser_version_option(key, value, folder):
+    if not value:
+        return True
+    if key == "concurrency":
+        return value in ("0", "1")
+    if key == "metadataOptions" and isinstance(value, dict):
+        defaults = {"gceHttpEndpoint": "ENABLED", "awsV1HttpEndpoint": "DISABLED"}
+        return all(option in defaults and defaults[option] == setting for option, setting in value.items())
+    if key == "logOptions" and isinstance(value, dict):
+        defaults = {"disabled": False, "minLevel": "LEVEL_UNSPECIFIED"}
+        if folder:
+            defaults["folderId"] = folder
+        return all(option in defaults and defaults[option] == setting for option, setting in value.items())
+    return False
+
+
+def browser_version_differences(version, fields, folder=None):
+    differences = []
+    for key, expected in fields.items():
+        # An empty repeated protobuf field can be omitted in the REST response.
+        actual = version.get(key, []) if key == "secrets" else version.get(key)
+        if actual != expected:
+            differences.append(key)
+    for key in BROWSER_VERSION_OPTIONS:
+        if key not in fields and not default_browser_version_option(key, version.get(key), folder):
+            differences.append(key)
+    return differences
+
+
+def matches_browser_version(version, fields, folder=None):
+    return (resource_id(version.get("id")) and version.get("status") == "ACTIVE"
+            and not browser_version_differences(version, fields, folder))
+
+
+def readback_browser_version(api, function_id, version_id, fields, tag, folder):
+    if not resource_id(version_id):
+        raise WebHostingError(f"Browser candidate readback for {tag}: missing published version ID.")
+    for delay in (0, 2, 4, 8):
+        if delay:
+            time.sleep(delay)
+        versions = function_version_list(api, function_id)
+        candidate = next((version for version in versions if version.get("id") == version_id), None)
+        if candidate is None or candidate.get("status") == "CREATING":
+            continue
+        if candidate.get("status") != "ACTIVE":
+            raise WebHostingError(f"Browser candidate readback for {tag}: version is not ACTIVE.")
+        differences = browser_version_differences(candidate, fields, folder)
+        if differences:
+            raise WebHostingError(f"Browser candidate readback for {tag}: mismatched fields: {', '.join(differences)}.")
+        return candidate, versions
+    raise WebHostingError(f"Browser candidate readback for {tag}: published version did not appear as ACTIVE.")
 
 
 def version_retry_delay(retry_after, attempt):
@@ -373,16 +417,16 @@ def version_retry_delay(retry_after, attempt):
     return max(2 ** (attempt + 1), seconds)
 
 
-def prepare_browser_version(api, function_id, fields, content, tag, versions):
+def prepare_browser_version(api, function_id, fields, content, tag, versions, *, folder=None):
     label = f"Publish verified browser identity candidate for {tag}"
     for attempt in range(4):
-        candidate = next((version for version in versions if matches_browser_version(version, fields)), None)
+        candidate = next((version for version in versions if matches_browser_version(version, fields, folder)), None)
         if candidate:
             return candidate, versions
         # An accepted operation may appear in the list before it is active.
         # Wait rather than issuing another create for the same configuration.
         pending = any(resource_id(version.get("id")) and version.get("status") == "CREATING"
-                      and all(version.get(key) == value for key, value in fields.items()) for version in versions)
+                      and not browser_version_differences(version, fields, folder) for version in versions)
         delay = version_retry_delay(None, attempt)
         if not pending:
             try:
@@ -398,11 +442,7 @@ def prepare_browser_version(api, function_id, fields, content, tag, versions):
                 print(f"{label}: HTTP {exc.status}; checking versions again in {delay:.0f}s.", flush=True)
             else:
                 published = await_operation(api, operation, label)
-                versions = function_version_list(api, function_id)
-                candidate = next((version for version in versions if version.get("id") == published.get("id")), None)
-                if not candidate or not matches_browser_version(candidate, fields):
-                    raise WebHostingError(f"Browser candidate failed readback for {tag}.")
-                return candidate, versions
+                return readback_browser_version(api, function_id, published.get("id"), fields, tag, folder)
         if attempt < 3:
             time.sleep(delay)
             versions = function_version_list(api, function_id)
@@ -498,7 +538,7 @@ def activate_browser_identity(api, folder, gateway, spec, deploy_sa, browser_sa,
         # Preserve version-level settings that may differ between the serving tags.
         fields.update({key: current[key] for key in BROWSER_VERSION_OPTIONS if current.get(key)})
         fields.update(environment=environment, description=fingerprint)
-        candidate, versions = prepare_browser_version(api, function_id, fields, content, tag, versions)
+        candidate, versions = prepare_browser_version(api, function_id, fields, content, tag, versions, folder=folder)
         candidates[tag] = candidate
 
     fresh_gateway, fresh_spec = gateway_state(api, folder)
