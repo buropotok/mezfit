@@ -10,9 +10,9 @@ export async function runCloudAuthProbe(initData: string): Promise<void> {
   await getDexieCloudTokens(initData, { public_key: await createPublicKey() });
 }
 
-export async function runBrowserCloudAuthProbe(telegramUserId: string, signal: AbortSignal) {
+export async function runBrowserCloudAuthProbe(userId: string, signal: AbortSignal) {
   const publicKey = await createPublicKey();
-  return checkBrowserDexieCloudToken(publicKey, telegramUserId, signal);
+  return checkBrowserDexieCloudToken(publicKey, userId, signal);
 }
 
 async function createPublicKey(): Promise<string> {
