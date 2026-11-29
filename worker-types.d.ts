@@ -7,6 +7,7 @@ interface Env {
   R2_ACCOUNT_ID?: string;
   R2_MEDIA_ACCESS_KEY_ID?: string;
   R2_MEDIA_SECRET_ACCESS_KEY?: string;
+  MEZFIT_MEDIA_DELEGATION_PUBLIC_KEY?: string;
   IMAGES: ImagesBinding;
   SCHEDULE_RESERVATIONS: DurableObjectNamespace;
   TELEGRAM_BOT_TOKEN: string;
