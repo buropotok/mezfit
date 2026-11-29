@@ -53,17 +53,17 @@ def find(api, endpoint, folder, field, name):
     return choose(paged_list(api, endpoint, folder, field, f"List {field}"), name, folder, name)
 
 
-def ensure(api, endpoint, folder, field, name, **config):
+def ensure(api, endpoint, folder, field, name, *, description=MANAGED, **config):
     resource = find(api, endpoint, folder, field, name)
     if not resource:
         label = f"Create {name}"
         result = await_operation(api, api(endpoint, label, {
-            "folderId": folder, "name": name, "description": MANAGED, **config,
+            "folderId": folder, "name": name, "description": description, **config,
         }), label)
         resource = find(api, endpoint, folder, field, name)
         if not resource or resource.get("id") != result.get("id"):
             raise WebHostingError(f"{name}: creation failed readback.")
-    if not resource_id(resource.get("id")) or resource.get("description") != MANAGED:
+    if not resource_id(resource.get("id")) or resource.get("description") != description:
         raise WebHostingError(f"{name}: unexpected existing resource; inspect ownership.")
     return resource
 
@@ -290,8 +290,11 @@ def configure_route(api, patch, folder, gateway, original, route, *, path=ACCOUN
         return
     domains = verified_gateway_domains(fresh, folder, api)
     specification = normalize_gateway_readback(specification, fresh["domain"], domains)
-    specification["paths"][path] = route
-    label = f"Add exact POST {path} route"
+    if route is None:
+        del specification["paths"][path]
+    else:
+        specification["paths"][path] = route
+    label = f"{'Remove' if route is None else 'Add'} exact POST {path} route"
     await_operation(api, patch(f"{GATEWAYS}/{gateway['id']}", label, {
         "updateMask": "openapiSpec", "openapiSpec": json.dumps(specification, separators=(",", ":")),
     }), label)

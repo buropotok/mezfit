@@ -1,6 +1,12 @@
 name: Deploy Mezfit
 
 on:
+  workflow_call:
+    inputs:
+      browser_media:
+        description: Deployment step of the owner-confirmed browser media rollout
+        type: boolean
+        default: false
   workflow_dispatch:
     inputs:
       r2_only_media_test:
@@ -21,27 +27,48 @@ on:
 
 # Prevent an older, slower main build from overwriting a newer production deploy.
 concurrency:
-  group: mezfit-production-deploy
+  group: ${{ inputs.browser_media && format('mezfit-media-worker-{0}', github.run_id) || 'mezfit-yandex-web-gateway' }}
   cancel-in-progress: false
+  queue: max
 
 jobs:
   deploy:
     if: >-
-      github.event_name == 'push' ||
-      inputs.telegram_invites == 'unchanged' ||
-      (github.repository == 'buropotok/mezfit' &&
-       github.ref == 'refs/heads/main' &&
-       github.actor == github.repository_owner &&
-       github.triggering_actor == github.repository_owner)
+      github.repository == 'buropotok/mezfit' &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' ||
+       (github.actor == github.repository_owner && github.triggering_actor == github.repository_owner &&
+        (!inputs.browser_media || github.workflow_ref == 'buropotok/mezfit/.github/workflows/activate-browser-discussion-media.yml@refs/heads/main')))
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      id-token: write
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 2
+          persist-credentials: false
+      - name: Require current main for deployment
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq '.commit.sha')" = "$GITHUB_SHA"
+      - name: Acquire short-lived Yandex token to read managed media state
+        id: media_iam
+        uses: docker://ghcr.io/yc-actions/yc-iam-token-fed:1.0.0
+        with:
+          yc-sa-id: ${{ vars.YC_DEPLOY_SA_ID }}
+      - name: Read managed browser media configuration
+        id: media_state
+        env:
+          YC_FOLDER_ID: ${{ vars.YC_FOLDER_ID }}
+          YC_IAM_TOKEN: ${{ steps.media_iam.outputs.token }}
+          MEZFIT_MEDIA_DELEGATION_PUBLIC_KEY: ${{ vars.MEZFIT_MEDIA_DELEGATION_PUBLIC_KEY }}
+          VITE_DISCUSSION_BROWSER_MEDIA_ENABLED: ${{ vars.VITE_DISCUSSION_BROWSER_MEDIA_ENABLED }}
+        run: python3 tools/yandex-infrastructure/browser_discussion_media.py read
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -74,7 +101,14 @@ jobs:
           test -n "$DB_ID" && test "$DB_ID" != "null"
           sed -i "s/REPLACE_WITH_D1_DATABASE_ID/$DB_ID/" wrangler.jsonc
       - name: Apply D1 migrations
+        if: '!inputs.browser_media'
         run: npx wrangler d1 migrations apply DB_BINDING --remote
+      - name: Recheck current main before publishing the Worker
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq '.commit.sha')" = "$GITHUB_SHA"
       - name: Deploy Worker
         env:
           TELEGRAM_INVITES_ACTION: ${{ inputs.telegram_invites || 'unchanged' }}
@@ -83,7 +117,7 @@ jobs:
           TELEGRAM_BOT_WEBHOOK_SECRET: ${{ secrets.TELEGRAM_BOT_WEBHOOK_SECRET }}
           TELEGRAM_BOT_INVITES_ENABLED: ${{ vars.TELEGRAM_BOT_INVITES_ENABLED }}
           TELEGRAM_BOT_LOGIN_URL_ENABLED: ${{ vars.TELEGRAM_BOT_LOGIN_URL_ENABLED }}
-          MEZFIT_MEDIA_DELEGATION_PUBLIC_KEY: ${{ vars.MEZFIT_MEDIA_DELEGATION_PUBLIC_KEY }}
+          MEZFIT_MEDIA_DELEGATION_PUBLIC_KEY: ${{ steps.media_state.outputs.public_key }}
         shell: bash
         run: |
           set -euo pipefail

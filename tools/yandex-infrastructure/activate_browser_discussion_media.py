@@ -1,13 +1,6 @@
-"""Owner-only activation of the existing private Browser Auth media route.
+"""Publish the dedicated Browser Auth version and activate its exact Gateway route."""
 
-No secrets are created/read, no IAM grants are changed. The operator requires a
-pre-provisioned, protected Lockbox key and existing scoped runtime access.
-"""
-from functools import partial
-import os
 import re
-import sys
-from urllib.request import build_opener
 
 from browser_auth_bootstrap import LOCKBOX, RUNTIME_ACCOUNT_NAME, IAM_SERVICE_ACCOUNTS, access_bindings, validate_access
 from deploy_account_replica import (
@@ -16,11 +9,11 @@ from deploy_account_replica import (
 )
 from deploy_browser_auth import (
     VERSIONS, function_bindings, function_version_list, has_gateway_invoker,
-    request_api, select_tagged_version, source_package,
+    select_tagged_version, source_package,
 )
 from web_hosting import (
     DEXIE_TOKEN_TAG, DISCUSSION_MEDIA_PATH, DISCUSSION_MEDIA_TAG, FUNCTIONS,
-    NAME_BROWSER_AUTH_FUNCTION, NoRedirect, WebHostingError, await_operation,
+    NAME_BROWSER_AUTH_FUNCTION, WebHostingError, await_operation,
     browser_discussion_media_route, resource_id,
 )
 
@@ -104,31 +97,3 @@ def activate(api, patch, folder, deploy_sa, signer_url):
         raise WebHostingError("Browser media version failed readback.")
     configure_route(api, patch, folder, gateway, spec,
                     browser_discussion_media_route(function_id, deploy_sa), path=DISCUSSION_MEDIA_PATH)
-
-
-def main():
-    if (os.environ.get("GITHUB_REPOSITORY") != "buropotok/mezfit"
-            or os.environ.get("GITHUB_REF") != "refs/heads/main"
-            or os.environ.get("GITHUB_ACTOR") != os.environ.get("GITHUB_REPOSITORY_OWNER")
-            or os.environ.get("GITHUB_TRIGGERING_ACTOR") != os.environ.get("GITHUB_REPOSITORY_OWNER")
-            or os.environ.get("CONFIRMATION") != "ACTIVATE_BROWSER_DISCUSSION_MEDIA"):
-        raise WebHostingError("Explicit owner activation on main is required.")
-    folder, deploy_sa = os.environ.get("YC_FOLDER_ID", ""), os.environ.get("YC_DEPLOY_SA_ID", "")
-    token = os.environ.get("YC_IAM_TOKEN", "")
-    if not resource_id(folder) or not resource_id(deploy_sa) or not token:
-        raise WebHostingError("Missing deployment identity.")
-    request = partial(request_api, build_opener(NoRedirect()), token)
-    activate(request, lambda url, label, payload: request(url, label, payload, method="PATCH"),
-             folder, deploy_sa, os.environ.get("MEZFIT_YANDEX_MEDIA_SIGNER_URL", ""))
-    print("Dedicated browser media version and exact Gateway route verified. Client rollout remains separate.")
-
-
-if __name__ == "__main__":
-    try:
-        main()
-    except WebHostingError as error:
-        print(str(error), file=sys.stderr)
-        sys.exit(1)
-    except Exception:
-        print("Browser media activation failed; inspect the managed resources.", file=sys.stderr)
-        sys.exit(1)

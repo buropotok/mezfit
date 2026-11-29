@@ -1,10 +1,15 @@
-name: Activate browser discussion media
+name: Enable browser discussion media
 
 on:
   workflow_dispatch:
     inputs:
+      operation:
+        description: Commission both media signers and publish the browser client, or roll back
+        type: choice
+        options: [enable, rollback]
+        default: enable
       confirm:
-        description: Type ACTIVATE_BROWSER_DISCUSSION_MEDIA to activate the pre-provisioned route
+        description: Type ACTIVATE_BROWSER_DISCUSSION_MEDIA or ROLLBACK_BROWSER_DISCUSSION_MEDIA
         required: true
         type: string
 
@@ -14,15 +19,117 @@ permissions:
 concurrency:
   group: mezfit-yandex-web-gateway
   cancel-in-progress: false
+  queue: max
+
+env:
+  CONFIRMATION: ${{ inputs.confirm }}
+  YC_FOLDER_ID: ${{ vars.YC_FOLDER_ID }}
+  YC_DEPLOY_SA_ID: ${{ vars.YC_DEPLOY_SA_ID }}
+  YC_FUNCTION_ID: ${{ vars.YC_FUNCTION_ID }}
+  MEZFIT_YANDEX_MEDIA_SIGNER_URL: ${{ vars.VITE_YANDEX_MEDIA_FUNCTION_URL }}
+  MEZFIT_MEDIA_DELEGATION_PUBLIC_KEY: ${{ vars.MEZFIT_MEDIA_DELEGATION_PUBLIC_KEY }}
+  VITE_DISCUSSION_BROWSER_MEDIA_ENABLED: ${{ vars.VITE_DISCUSSION_BROWSER_MEDIA_ENABLED }}
+  CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
 
 jobs:
-  activate:
+  prepare:
     if: >-
       github.repository == 'buropotok/mezfit' &&
       github.ref == 'refs/heads/main' &&
       github.actor == github.repository_owner &&
-      github.triggering_actor == github.repository_owner &&
-      inputs.confirm == 'ACTIVATE_BROWSER_DISCUSSION_MEDIA'
+      github.triggering_actor == github.repository_owner
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      origins: ${{ steps.origins.outputs.origins }}
+    steps:
+      - name: Confirm operation on current main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OPERATION: ${{ inputs.operation }}
+        run: |
+          set -euo pipefail
+          case "$OPERATION:$CONFIRMATION" in
+            enable:ACTIVATE_BROWSER_DISCUSSION_MEDIA|rollback:ROLLBACK_BROWSER_DISCUSSION_MEDIA) ;;
+            *) echo "::error::Invalid confirmation for the requested operation"; exit 1 ;;
+          esac
+          test "$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq '.commit.sha')" = "$GITHUB_SHA"
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Acquire short-lived Yandex token
+        id: yc_iam
+        uses: docker://ghcr.io/yc-actions/yc-iam-token-fed:1.0.0
+        with:
+          yc-sa-id: ${{ vars.YC_DEPLOY_SA_ID }}
+      - name: Read managed media state
+        id: state
+        env:
+          YC_IAM_TOKEN: ${{ steps.yc_iam.outputs.token }}
+        run: python3 tools/yandex-infrastructure/browser_discussion_media.py read
+      - name: Verify Browser Auth baseline, Gateway domains and existing key grants
+        id: origins
+        if: inputs.operation == 'enable'
+        env:
+          YC_IAM_TOKEN: ${{ steps.yc_iam.outputs.token }}
+        run: python3 tools/yandex-infrastructure/browser_discussion_media.py preflight
+      - name: Check existing Yandex signer and deployment identity
+        if: inputs.operation == 'enable'
+        env:
+          YC_IAM_TOKEN: ${{ steps.yc_iam.outputs.token }}
+          YC_RUNTIME_SA_ID: ${{ vars.YC_RUNTIME_SA_ID }}
+          MEZFIT_MEDIA_DELEGATION_PUBLIC_KEY: ${{ steps.state.outputs.public_key }}
+          CHECK_ONLY: 'true'
+        run: python3 tools/yandex-media/deploy.py
+      - name: Verify private R2 and prepare exact browser CORS
+        if: inputs.operation == 'enable'
+        env:
+          MEZFIT_MEDIA_DELEGATION_PUBLIC_KEY: ${{ steps.state.outputs.public_key }}
+          BROWSER_MEDIA_ORIGINS: ${{ steps.origins.outputs.origins }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_BOOTSTRAP_API_TOKEN: ${{ secrets.CLOUDFLARE_BOOTSTRAP_API_TOKEN }}
+        run: node tools/cloudflare/browser-discussion-media.mjs prepare
+      - name: Prepare Yandex discussion bucket CORS
+        if: inputs.operation == 'enable'
+        env:
+          YC_IAM_TOKEN: ${{ steps.yc_iam.outputs.token }}
+        run: python3 tools/yandex-infrastructure/configure_discussion_media_cors.py
+      - name: Provision the Lockbox key and its scoped runtime grant
+        if: inputs.operation == 'enable'
+        env:
+          YC_IAM_TOKEN: ${{ steps.yc_iam.outputs.token }}
+        run: python3 tools/yandex-infrastructure/browser_discussion_media.py prepare
+      - name: Disable release state and remove only the browser media route
+        if: inputs.operation == 'rollback'
+        env:
+          YC_IAM_TOKEN: ${{ steps.yc_iam.outputs.token }}
+        run: python3 tools/yandex-infrastructure/browser_discussion_media.py rollback
+
+  yandex_media:
+    needs: prepare
+    if: inputs.operation == 'enable'
+    uses: ./.github/workflows/deploy-yandex-media.yml
+    permissions:
+      contents: read
+      id-token: write
+    with:
+      browser_media: true
+
+  cloudflare:
+    needs: yandex_media
+    uses: ./.github/workflows/deploy.yml
+    permissions:
+      contents: read
+      id-token: write
+    with:
+      browser_media: true
+    secrets: inherit
+
+  verify:
+    needs: [prepare, cloudflare]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -43,22 +150,37 @@ jobs:
         uses: docker://ghcr.io/yc-actions/yc-iam-token-fed:1.0.0
         with:
           yc-sa-id: ${{ vars.YC_DEPLOY_SA_ID }}
-      - name: Activate exact private function route
+      - name: Read managed media state
+        id: state
         env:
-          CONFIRMATION: ${{ inputs.confirm }}
-          YC_FOLDER_ID: ${{ vars.YC_FOLDER_ID }}
-          YC_DEPLOY_SA_ID: ${{ vars.YC_DEPLOY_SA_ID }}
           YC_IAM_TOKEN: ${{ steps.yc_iam.outputs.token }}
-          MEZFIT_YANDEX_MEDIA_SIGNER_URL: ${{ vars.VITE_YANDEX_MEDIA_FUNCTION_URL }}
-        run: python3 tools/yandex-infrastructure/activate_browser_discussion_media.py
-      - name: Verify unauthenticated route denies access
-        run: |
-          python3 - <<'PY'
-          import sys
-          from urllib.request import build_opener
-          sys.path.insert(0, "tools/yandex-infrastructure")
-          from smoke_browser_release import expect_contract
-          from web_hosting import NoRedirect
-          expect_contract(build_opener(NoRedirect()), "/api/discussion-media/browser", 401,
-                          {"error": {"code": "UNAUTHORIZED", "message": "Browser authentication required"}}, post=True)
-          PY
+        run: python3 tools/yandex-infrastructure/browser_discussion_media.py read
+      - name: Verify the installed Worker public key and private bucket settings
+        env:
+          MEZFIT_MEDIA_DELEGATION_PUBLIC_KEY: ${{ steps.state.outputs.public_key }}
+          BROWSER_MEDIA_ORIGINS: ${{ needs.prepare.outputs.origins }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_BOOTSTRAP_API_TOKEN: ${{ secrets.CLOUDFLARE_BOOTSTRAP_API_TOKEN }}
+        run: node tools/cloudflare/browser-discussion-media.mjs verify
+      - name: Deploy Browser Auth and activate the exact route
+        env:
+          YC_IAM_TOKEN: ${{ steps.yc_iam.outputs.token }}
+        run: python3 tools/yandex-infrastructure/browser_discussion_media.py activate
+      - name: Verify live signers, authorization, CORS and Range before enabling the SPA
+        env:
+          GH_TOKEN: ${{ github.token }}
+          YC_IAM_TOKEN: ${{ steps.yc_iam.outputs.token }}
+        run: python3 tools/yandex-infrastructure/browser_discussion_media.py verify
+
+  publish:
+    needs: [prepare, verify]
+    if: >-
+      always() && !cancelled() && needs.prepare.result == 'success' &&
+      (inputs.operation == 'rollback' || needs.verify.result == 'success')
+    uses: ./.github/workflows/deploy-mezfit-account-replica.yml
+    permissions:
+      contents: read
+      id-token: write
+    with:
+      browser_media: true
+    secrets: inherit

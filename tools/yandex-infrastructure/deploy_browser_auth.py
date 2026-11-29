@@ -247,7 +247,7 @@ def has_gateway_invoker(bindings, deploy_sa):
                for binding in bindings)
 
 
-def source_package(source=SOURCE):
+def source_package(source=SOURCE, *, extra_files=()):
     content = source.read_bytes()
     if not content or len(content) > 512000:
         raise WebHostingError("Browser login handler source is missing or too large.")
@@ -256,6 +256,7 @@ def source_package(source=SOURCE):
         for name, data in (
             ("index.js", content),
             ("package.json", (source.parent / "package.json").read_bytes()),
+            *((path.name, path.read_bytes()) for path in extra_files),
         ):
             item = ZipInfo(name, date_time=(2026, 1, 1, 0, 0, 0))
             item.compress_type = ZIP_DEFLATED

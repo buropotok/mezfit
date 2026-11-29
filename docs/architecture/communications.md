@@ -440,7 +440,7 @@ CI не доказывает работу Mini App без VPN. Итоговая 
 
 ### COMM-09 · браузерные сессии (2026-11-29)
 
-Расширение авторизации согласовано владельцем для реализации, не для live Apply.
+Авторизацию определяет контракт PR #943. Владелец запускает активацию отдельным подтверждённым workflow.
 Браузер использует тот же репозиторий обсуждений, черновики, запись, просмотр,
 кеш и восстановление загрузок. Same-origin POST /api/discussion-media/browser
 проверяет текущую cookie и Origin, вычисляет канонический Dexie subject по
@@ -456,26 +456,22 @@ proof допустим менее 20 секунд, не продлевает с�
 Браузер proof не получает. Telegram initData, условный PUT, ограничения размеров,
 существующие R2 read ACL и прямые передачи байтов сохраняются.
 
-Перед включением необходимо отдельно согласовать и подготовить:
-- публичный ключ MEZFIT_MEDIA_DELEGATION_PUBLIC_KEY в обоих подписантах,
-  приватный ключ PKCS#8 (P-256, base64url без padding) в защищённом Lockbox
-  `mezfit-browser-discussion-media`, entry `private_key`. Публичный ключ SPKI
-  (base64url без padding) задаётся repository variable `MEZFIT_MEDIA_DELEGATION_PUBLIC_KEY`;
-  существующие Deploy Mezfit и Deploy Yandex media gateway доставляют его подписантам;
-- отдельную версию Browser Auth с tag browser-discussion-media, настройками
-  MEZFIT_BROWSER_MEDIA_ENABLED=true и MEZFIT_YANDEX_MEDIA_SIGNER_URL. Использовать
-  workflow Activate browser discussion media с подтверждением
-  `ACTIVATE_BROWSER_DISCUSSION_MEDIA` на main после подготовки Lockbox и подписантов;
-  оператор не создаёт IAM grants и не получает payload секрета;
-- точный Gateway POST, определённый browser_discussion_media_route, без изменения
-  остальных routes, и проверку CORS/Range на используемых доменах;
-- авторизованные тесты обоих подписантов, R2 membership и взаимной совместимости
-  браузерных и Telegram вложений, отмены и возобновления загрузок.
+Для активации владелец запускает **Enable browser discussion media** из
+актуального `main` с подтверждением `ACTIVATE_BROWSER_DISCUSSION_MEDIA`.
+Оператор создаёт P-256 пару внутри Яндекса. PKCS#8 в base64url без padding
+записывается в `private_key` защищённого Lockbox
+`mezfit-browser-discussion-media`. SPKI в той же кодировке хранится в метаданных
+версии и передаётся как `MEZFIT_MEDIA_DELEGATION_PUBLIC_KEY` существующим
+подписантам Yandex и R2. Выделенная версия Browser Auth получает закреплённую
+версию секрета и обслуживает только точный POST `/api/discussion-media/browser`.
 
-VITE_DISCUSSION_BROWSER_MEDIA_ENABLED выключен по умолчанию. Включать только
-после этих проверок; smoke без cookie проверяет наличие маршрута и отказ
-неавторизованному запросу, но не готовность подписантов. Откат UI — снять флаг
-и опубликовать клиент; откат серверных версий/маршрута — отдельная операция.
+Штатные деплои читают из Lockbox публичный ключ и состояние активации. Они
+включают `VITE_DISCUSSION_BROWSER_MEDIA_ENABLED` только после подтверждённой
+готовности серверов. Для обратного перехода владелец запускает тот же workflow
+с `ROLLBACK_BROWSER_DISCUSSION_MEDIA`. Права, проверки, повторный запуск и
+приёмка на устройствах описаны в
+[инструкции по развёртыванию](../operations/browser-discussion-media.md).
+
 Не переписывать ключи существующих черновиков. Legacy ключи без sender hash
 можно дописать через Telegram; новые одиночные browser audio/video с sender hash
 дописываются через браузер. Для несовместимого канала UI предлагает повторить
