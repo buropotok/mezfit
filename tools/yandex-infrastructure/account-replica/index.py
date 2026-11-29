@@ -151,7 +151,7 @@ def read_snapshot(event):
         if any(field is not None for field in (user, external, login, verifier)) or roles:
             raise SnapshotError("IDENTITY_SHAPE")
     elif ((user is None) != (external is None)
-          or (user is None and roles)
+          or (user is None and len(roles) > 1)
           or (user is not None and user["telegramUserId"] != external)
           or (int(key) < PASSWORD_ID_MIN and key != external)
           or (user is None and (login is None or verifier is None))):

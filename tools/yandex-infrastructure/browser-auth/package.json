@@ -3,6 +3,7 @@
   "private": true,
   "type": "commonjs",
   "dependencies": {
+    "@noble/hashes": "2.4.0",
     "ydb-sdk": "5.11.1"
   }
 }

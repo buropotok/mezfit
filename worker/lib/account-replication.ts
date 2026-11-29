@@ -125,9 +125,12 @@ export async function deliverAccountReplicas(env: Env, telegramUserId?: string):
   // Read profile, roles and revision together so the payload corresponds to its revision.
   const byAccount = telegramUserId !== undefined;
   const schema = await db.prepare(`
-    SELECT name FROM sqlite_schema WHERE type = 'view' AND name = 'account_replication_source'
+    SELECT name FROM sqlite_schema
+    WHERE (type = 'view' AND name = 'account_replication_source')
+       OR (type = 'table' AND name = 'password_account_role')
   `).bind().all<{ name: string }>();
-  const upgraded = schema.results.length !== 0;
+  const upgraded = schema.results.some(row => row.name === 'account_replication_source');
+  const hasPasswordRoles = upgraded && schema.results.some(row => row.name === 'password_account_role');
   // Both projections use the same queue and read the complete revision in one query.
   const source = upgraded
     ? 'LEFT JOIN account_replication_source AS u ON u.replication_key = o.telegram_user_id'
@@ -137,10 +140,13 @@ export async function deliverAccountReplicas(env: Env, telegramUserId?: string):
       u.language_code, u.photo_url, u.is_premium, o.revision, o.attempts, o.next_attempt_at,
       o.telegram_user_id AS replication_key,
       ${upgraded ? 'o.full_snapshot, u.replication_key IS NOT NULL AS account_exists, u.login, u.pass_hash,' : ''}
-      EXISTS (SELECT 1 FROM user_role WHERE user_id = u.id AND role = 'client') AS has_client,
-      EXISTS (SELECT 1 FROM user_role WHERE user_id = u.id AND role = 'coach') AS has_coach
+      (EXISTS (SELECT 1 FROM user_role WHERE user_id = u.id AND role = 'client')
+        ${hasPasswordRoles ? "OR COALESCE(pr.role = 'client', 0)" : ''}) AS has_client,
+      (EXISTS (SELECT 1 FROM user_role WHERE user_id = u.id AND role = 'coach')
+        ${hasPasswordRoles ? "OR COALESCE(pr.role = 'coach', 0)" : ''}) AS has_coach
     FROM account_replication_outbox AS o
     ${source}
+    ${hasPasswordRoles ? 'LEFT JOIN password_account_role AS pr ON u.id IS NULL AND pr.user_id = CAST(u.replication_key AS INTEGER)' : ''}
     WHERE o.next_attempt_at <= ?
       ${upgraded ? 'AND (u.id IS NOT NULL OR o.full_snapshot = 1)' : ''}
       ${byAccount ? 'AND u.telegram_user_id = ?' : ''}
