@@ -3,17 +3,7 @@ name: Deploy Mezfit account replica
 on:
   push:
     branches: [main]
-    paths:
-      - '.github/workflows/deploy-mezfit-account-replica.yml'
-      - 'tools/yandex-infrastructure/deploy_account_replica.py'
-      - 'tools/yandex-infrastructure/requirements-account-replica-deploy.txt'
-      - 'tools/yandex-infrastructure/account-replica/**'
-      - 'tools/yandex-infrastructure/web_hosting.py'
-      - 'tools/yandex-infrastructure/deploy_browser_auth.py'
-      - 'tools/yandex-infrastructure/browser_auth_bootstrap.py'
-      - 'tools/yandex-infrastructure/browser-auth/index.js'
-      - 'tools/yandex-infrastructure/browser-auth/package.json'
-      - 'tools/yandex-infrastructure/jwks_mirror.py'
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -24,9 +14,69 @@ concurrency:
 
 jobs:
   apply:
-    if: github.repository == 'buropotok/mezfit' && github.ref == 'refs/heads/main' && github.event_name == 'push'
+    if: >-
+      github.repository == 'buropotok/mezfit' &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' ||
+       (github.event_name == 'workflow_dispatch' && github.actor == github.repository_owner &&
+        github.triggering_actor == github.repository_owner))
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      MEZFIT_PASSWORD_AUTH_ENABLED: ${{ vars.MEZFIT_PASSWORD_AUTH_ENABLED }}
+    outputs:
+      release: ${{ steps.current.outputs.release }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check whether this commit is still the head of main
+        id: current
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          current=$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq '.commit.sha')
+          if [[ "$current" == "$GITHUB_SHA" ]]; then
+            echo "release=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Main has advanced. This release is superseded."
+            echo "release=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-python@v5
+        if: steps.current.outputs.release == 'true'
+        with:
+          python-version: '3.12'
+      - name: Install deployment dependencies
+        if: steps.current.outputs.release == 'true'
+        run: python3 -m pip install -r tools/yandex-infrastructure/requirements-account-replica-deploy.txt
+      - name: Acquire short-lived Yandex IAM token
+        if: steps.current.outputs.release == 'true'
+        id: yc_iam
+        uses: docker://ghcr.io/yc-actions/yc-iam-token-fed:1.0.0
+        with:
+          yc-sa-id: ${{ vars.YC_DEPLOY_SA_ID }}
+      - name: Apply YDB, Browser Auth and Gateway
+        if: steps.current.outputs.release == 'true'
+        env:
+          YC_DEPLOY_SA_ID: ${{ vars.YC_DEPLOY_SA_ID }}
+          YC_FOLDER_ID: ${{ vars.YC_FOLDER_ID }}
+          YC_IAM_TOKEN: ${{ steps.yc_iam.outputs.token }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          MEZFIT_ACCOUNT_REPLICATION_SECRET: ${{ secrets.MEZFIT_ACCOUNT_REPLICATION_SECRET }}
+        run: python3 tools/yandex-infrastructure/deploy_account_replica.py
+      - name: Verify live browser API contracts before publishing
+        if: steps.current.outputs.release == 'true'
+        run: python3 tools/yandex-infrastructure/smoke_browser_release.py
+
+  publish:
+    needs: apply
+    if: needs.apply.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: read
       id-token: write
@@ -34,21 +84,50 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
+
+      - uses: actions/setup-node@v4
         with:
-          python-version: '3.12'
-      - name: Install deployment dependencies
-        run: python3 -m pip install -r tools/yandex-infrastructure/requirements-account-replica-deploy.txt
-      - name: Acquire short-lived Yandex IAM token
+          node-version: 22
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - run: npm ci
+      - name: Build current SPA for Yandex
+        run: npm run build
+        env:
+          VITE_CLOUD_ASSIGNED_PROGRAMS_ENABLED: ${{ vars.VITE_CLOUD_ASSIGNED_PROGRAMS_ENABLED }}
+          VITE_CLOUD_PROGRAM_MANAGEMENT_ENABLED: ${{ vars.VITE_CLOUD_PROGRAM_MANAGEMENT_ENABLED }}
+          VITE_CLOUD_DISCUSSIONS_ENABLED: ${{ vars.VITE_CLOUD_DISCUSSIONS_ENABLED }}
+          VITE_YANDEX_MEDIA_FUNCTION_URL: ${{ vars.VITE_YANDEX_MEDIA_FUNCTION_URL }}
+          VITE_DISCUSSION_PHOTO_SENDER_PREFIX_ENABLED: ${{ vars.VITE_DISCUSSION_PHOTO_SENDER_PREFIX_ENABLED }}
+          VITE_DISCUSSION_PHOTO_VARIANTS_ENABLED: ${{ vars.VITE_DISCUSSION_PHOTO_VARIANTS_ENABLED }}
+          VITE_DISCUSSION_VIDEO_VARIANTS_ENABLED: ${{ vars.VITE_DISCUSSION_VIDEO_VARIANTS_ENABLED }}
+          VITE_DISCUSSION_VIDEO_NOTE_VARIANTS_ENABLED: ${{ vars.VITE_DISCUSSION_VIDEO_NOTE_VARIANTS_ENABLED }}
+
+      - name: Check whether this commit is still the head of main
+        id: current
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          current=$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq '.commit.sha')
+          if [[ "$current" == "$GITHUB_SHA" ]]; then
+            echo "release=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Main has advanced. This release is superseded."
+            echo "release=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Acquire Yandex token using existing GitHub OIDC federation
+        if: steps.current.outputs.release == 'true'
         id: yc_iam
         uses: docker://ghcr.io/yc-actions/yc-iam-token-fed:1.0.0
         with:
           yc-sa-id: ${{ vars.YC_DEPLOY_SA_ID }}
-      - name: Apply the replica and verify its route
+
+      - name: Upload and verify current SPA
+        if: steps.current.outputs.release == 'true'
         env:
-          YC_DEPLOY_SA_ID: ${{ vars.YC_DEPLOY_SA_ID }}
           YC_FOLDER_ID: ${{ vars.YC_FOLDER_ID }}
+          YC_DEPLOY_SA_ID: ${{ vars.YC_DEPLOY_SA_ID }}
           YC_IAM_TOKEN: ${{ steps.yc_iam.outputs.token }}
-          MEZFIT_PASSWORD_AUTH_ENABLED: ${{ vars.MEZFIT_PASSWORD_AUTH_ENABLED }}
-          MEZFIT_ACCOUNT_REPLICATION_SECRET: ${{ secrets.MEZFIT_ACCOUNT_REPLICATION_SECRET }}
-        run: python3 tools/yandex-infrastructure/deploy_account_replica.py
+        run: python3 tools/yandex-infrastructure/publish_spa.py

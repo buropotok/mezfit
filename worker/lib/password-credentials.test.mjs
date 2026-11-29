@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { allocatePasswordUserId, PASSWORD_USER_ID_MIN, passwordCredentials } from './password-credentials';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { PASSWORD_USER_ID_MIN, passwordCredentials } from './password-credentials';
 
 const loadMigration = (file) => readFileSync(new URL(`../../migrations/${file}`, import.meta.url), 'utf8');
 
@@ -39,7 +39,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  vi.restoreAllMocks();
   db.close();
 });
 
@@ -149,34 +148,6 @@ describe('password credentials identity', () => {
       INSERT INTO password_credentials (user_id, login, pass_hash)
       VALUES (601, 'out_of_range', 'encoded-hash-fixture')
     `)).toThrow();
-  });
-});
-
-describe('password identity ID allocation', () => {
-  it('retries an atomic primary-key collision and can issue both interval endpoints', async () => {
-    addPasswordIdentity(PASSWORD_USER_ID_MIN, 'existing');
-    vi.spyOn(crypto, 'getRandomValues')
-      .mockImplementationOnce((buffer) => buffer.fill(0))
-      .mockImplementationOnce((buffer) => buffer.fill(0xffffffff));
-
-    const insert = vi.fn(async (id) => db.prepare(`
-      INSERT INTO password_credentials (user_id, login, pass_hash)
-      VALUES (?, 'allocated', 'encoded-hash-fixture')
-      ON CONFLICT (user_id) DO NOTHING
-    `).run(BigInt(id)).changes === 1);
-
-    await expect(allocatePasswordUserId(insert)).resolves.toBe(Number.MAX_SAFE_INTEGER);
-    expect(insert.mock.calls).toEqual([[PASSWORD_USER_ID_MIN], [Number.MAX_SAFE_INTEGER]]);
-  });
-
-  it('bounds retries and propagates unrelated write errors', async () => {
-    const duplicate = vi.fn(async () => false);
-    await expect(allocatePasswordUserId(duplicate)).rejects.toThrow('PASSWORD_USER_ID_ALLOCATION_EXHAUSTED');
-    expect(duplicate).toHaveBeenCalledTimes(8);
-
-    const failed = vi.fn(async () => { throw new Error('UNRELATED_WRITE_ERROR'); });
-    await expect(allocatePasswordUserId(failed)).rejects.toThrow('UNRELATED_WRITE_ERROR');
-    expect(failed).toHaveBeenCalledTimes(1);
   });
 });
 

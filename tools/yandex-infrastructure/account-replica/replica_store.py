@@ -1,6 +1,7 @@
 """YDB storage for one full snapshot per Mezfit account."""
 
 from pathlib import Path
+from secrets import randbits
 
 TABLE = "account_replica"
 ACCOUNT_LOOKUP_INDEXES = {
@@ -19,6 +20,8 @@ VALUES ($telegram_id, $revision, $snapshot);
 
 # Preserve the physical PK name to upgrade populated databases in place.
 # For existing accounts the key is already the immutable Mezfit user_id.
+YANDEX_PASSWORD_REVISION = 0  # Signed D1 snapshots always have a strictly positive revision.
+
 IDENTITY_COLUMNS = {
     "external_telegram_id": "Utf8", "login": "Utf8", "pass_hash": "Utf8", "identity_state": "Utf8",
 }
@@ -53,6 +56,13 @@ WHERE telegram_id != $telegram_id AND (
     OR ($login IS NOT NULL AND login = $login)
 )
 LIMIT 1;
+"""
+
+
+FIND_YANDEX_LOGIN = """
+DECLARE $login AS Utf8;
+SELECT telegram_id FROM account_replica VIEW account_login_idx
+WHERE login = $login AND revision = 0 LIMIT 1;
 """
 
 
@@ -150,6 +160,16 @@ def save(store, telegram_id, revision, snapshot, identity=None):
         params = {"$telegram_id": telegram_id, "$revision": revision, "$snapshot": snapshot}
 
         with session.transaction(ydb.SerializableReadWrite()) as tx:
+            effective = identity
+            if identity and identity[0] is not None and identity[1] is not None and identity[2] is None:
+                # A Telegram username without a verifier is an optional login hint.
+                # A newer Telegram account may choose a username already used in
+                # YDB. Keep its replicated profile and roles without claiming that login.
+                yandex_login = prepare(FIND_YANDEX_LOGIN, "PREPARE_READ")
+                stage = "READ_LOGIN_OWNER"
+                if tx.execute(yandex_login, {"$login": identity[1]}, settings=settings)[0].rows:
+                    effective = (identity[0], None, None, identity[3])
+
             def finish(outcome, stored_revision):
                 nonlocal stage
                 stage = "COMMIT_READ"
@@ -160,24 +180,26 @@ def save(store, telegram_id, revision, snapshot, identity=None):
             rows = tx.execute(select, {"$telegram_id": telegram_id}, settings=settings)[0].rows
             if rows:
                 row = rows[0]
+                if row.revision == YANDEX_PASSWORD_REVISION:
+                    return finish("identity_conflict", row.revision)
                 if row.revision > revision:
                     return finish("stale", row.revision)
                 stored_identity = (row.external_telegram_id, row.login, row.pass_hash, row.identity_state)
-                if not identity and row.identity_state is not None:
+                if not effective and row.identity_state is not None:
                     return finish("conflict", row.revision)
-                if row.identity_state == "deleted" and identity[-1] != "deleted":
+                if row.identity_state == "deleted" and effective[-1] != "deleted":
                     return finish("identity_conflict", row.revision)
                 if row.revision == revision:
-                    if not identity or row.identity_state is not None:
-                        same = row.snapshot == snapshot and (identity is None or stored_identity == identity)
+                    if not effective or row.identity_state is not None:
+                        same = row.snapshot == snapshot and (effective is None or stored_identity == effective)
                         return finish("duplicate" if same else "conflict", row.revision)
                     # During rollout an older Worker may have delivered the profile at
                     # this exact revision before the full snapshot reached the receiver.
-                    if row.snapshot != snapshot and identity[-1] != "deleted":
+                    if row.snapshot != snapshot and effective[-1] != "deleted":
                         return finish("conflict", row.revision)
 
-            if identity:
-                external, login, verifier, state = identity
+            if effective:
+                external, login, verifier, state = effective
                 params.update({
                     "$external_telegram_id": external, "$login": login,
                     "$pass_hash": verifier, "$identity_state": state,
@@ -200,3 +222,42 @@ def save(store, telegram_id, revision, snapshot, identity=None):
         )
     except Exception as exc:
         raise ReplicaWriteError(stage) from exc
+
+
+def register_password_account(store, login, verifier, snapshot):
+    """Reserve the login and permanent user ID in one serializable YDB transaction."""
+    import ydb
+
+    pool, _, _ = store
+    settings = ydb.BaseRequestSettings().with_timeout(3).with_operation_timeout(2)
+    lookup = """
+        DECLARE $login AS Utf8;
+        SELECT telegram_id FROM account_replica VIEW account_login_idx WHERE login = $login LIMIT 1;
+    """
+    insert = WRITE_FULL.replace("UPSERT INTO", "INSERT INTO", 1)
+
+    def transaction(session):
+        find_login = session.prepare(lookup, settings=settings)
+        find_id = session.prepare(SELECT_CURRENT, settings=settings)
+        write = session.prepare(insert, settings=settings)
+        with session.transaction(ydb.SerializableReadWrite()) as tx:
+            if tx.execute(find_login, {"$login": login}, settings=settings)[0].rows:
+                tx.commit(settings=settings)
+                return None
+            for _ in range(4):
+                user_id = str((1 << 52) + randbits(52))
+                if not tx.execute(find_id, {"$telegram_id": user_id}, settings=settings)[0].rows:
+                    break
+            else:
+                raise RuntimeError("PASSWORD_ID_ALLOCATION_FAILED")
+            tx.execute(write, {
+                "$telegram_id": user_id, "$revision": YANDEX_PASSWORD_REVISION,
+                "$snapshot": snapshot, "$external_telegram_id": None, "$login": login,
+                "$pass_hash": verifier, "$identity_state": "active",
+            }, commit_tx=True, settings=settings)
+            return user_id
+
+    return pool.retry_operation_sync(
+        transaction, retry_settings=ydb.RetrySettings(max_retries=2, idempotent=False,
+                                                      max_session_acquire_timeout=2),
+    )

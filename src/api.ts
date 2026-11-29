@@ -488,8 +488,8 @@ interface PasswordCredentials {
 export async function registerBrowserAccount(
   input: PasswordCredentials & { role: Role }, signal: AbortSignal,
 ): Promise<void> {
-  const response = await fetch('https://mezfit.buropotok.workers.dev/api/auth/password/register', {
-    method: 'POST', credentials: 'omit', cache: 'no-store', redirect: 'error', signal,
+  const response = await fetch('/auth/password/register', {
+    method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal,
     headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
   });
   if (response.status !== 201) throw new ApiError(response.status, 'Не удалось зарегистрироваться');

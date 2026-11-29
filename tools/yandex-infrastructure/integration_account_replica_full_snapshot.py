@@ -3,13 +3,17 @@
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import sys
+import json
+import os
 from threading import Barrier
 import unittest
+from unittest.mock import patch
 
 import ydb
 
 sys.path.insert(0, str(Path(__file__).with_name("account-replica")))
-from replica_store import connect, save, verify_schema
+from replica_store import connect, register_password_account, save, verify_schema
+import index as receiver
 
 
 class FullReplicaContracts(unittest.TestCase):
@@ -52,6 +56,65 @@ class FullReplicaContracts(unittest.TestCase):
         with ThreadPoolExecutor(2) as executor:
             result = list(executor.map(claim, [21, 22]))
         self.assertCountEqual(result, [("applied", 1), ("identity_conflict", 1)])
+
+
+    def test_yandex_registrations_commit_one_login_and_reject_replication_overwrites(self):
+        from argon2.low_level import Type, verify_secret
+
+        barrier = Barrier(2, timeout=10)
+        origin = "https://mezfit.online"
+        def register(item):
+            login, role = item
+            event = {
+                "path": "/auth/password/register", "httpMethod": "POST",
+                "headers": {"Host": "mezfit.online", "Origin": origin, "Content-Type": "application/json"},
+                "body": json.dumps({"login": login, "password": "fixture password", "role": role}),
+            }
+            barrier.wait()
+            return receiver.handler(event, None)
+
+        with patch.dict(os.environ, {"MEZFIT_PASSWORD_AUTH_ENABLED": "true", "MEZFIT_PASSWORD_HOSTS": "mezfit.online"}), \
+                patch.object(receiver, "runtime_store", return_value=self.store), ThreadPoolExecutor(2) as executor:
+            results = list(executor.map(register, [("YandexShared", "client"), ("YANDEXSHARED", "coach")]))
+        self.assertCountEqual([response["statusCode"] for response in results], [201, 409])
+        index = next(i for i, result in enumerate(results) if result["statusCode"] == 201)
+        account_id = json.loads(results[index]["body"])["userId"]
+        self.assertTrue(2**52 <= int(account_id) <= 2**53 - 1)
+        pool, _, _ = self.store
+        def read(session):
+            with session.transaction(ydb.SerializableReadWrite()) as tx:
+                query = """
+                    SELECT telegram_id, revision, pass_hash, snapshot
+                    FROM account_replica VIEW account_login_idx WHERE login = "yandexshared"u;
+                """
+                return tx.execute(query, commit_tx=True)[0].rows
+        row, = pool.retry_operation_sync(read)
+        self.assertEqual((row.telegram_id, row.revision), (account_id, 0))
+        self.assertEqual(json.loads(row.snapshot), {"user": None, "roles": [("client", "coach")[index]]})
+        self.assertTrue(verify_secret(row.pass_hash.encode(), b"fixture password", Type.ID))
+        identity = (None, "yandexshared", "legacy-verifier", "active")
+        self.assertEqual(save(self.store, account_id, 7, "{}", identity), ("identity_conflict", 0))
+        self.assertEqual(save(self.store, str(2**52 + 25), 7, "{}", identity), ("identity_conflict", 7))
+        self.assertEqual(save(self.store, "34578", 1, "{}", ("34578", "yandexshared", None, "active")), ("applied", 1))
+        self.assertEqual(save(self.store, "34578", 1, "{}", ("34578", "yandexshared", None, "active")), ("duplicate", 1))
+        self.assertEqual(pool.retry_operation_sync(read)[0].pass_hash, row.pass_hash)
+
+    def test_existing_replicated_login_is_reserved_and_failed_insert_does_not_reserve(self):
+        snapshot = '{"roles":["coach"],"user":null}'
+        self.assertEqual(save(self.store, "34576", 1, "{}", ("34576", "reserved", None, "active")), ("applied", 1))
+        self.assertIsNone(register_password_account(self.store, "reserved", "fixture", snapshot))
+        with self.assertRaises(Exception):
+            register_password_account(self.store, "rollback", "fixture", object())
+        self.assertIsNotNone(register_password_account(self.store, "rollback", "fixture", snapshot))
+
+
+    def test_id_collision_tries_another_reserved_id_inside_the_transaction(self):
+        base = 2**52
+        self.assertEqual(save(self.store, str(base + 41), 1, "{}", (None, "legacy41", "fixture", "active")),
+                         ("applied", 1))
+        with patch("replica_store.randbits", side_effect=[41, 42]):
+            actual = register_password_account(self.store, "new42", "fixture", '{"roles":["coach"],"user":null}')
+        self.assertEqual(actual, str(base + 42))
 
 
 if __name__ == "__main__":

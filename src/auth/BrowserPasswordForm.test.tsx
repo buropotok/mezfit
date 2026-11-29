@@ -41,7 +41,7 @@ it('registers one selected role and waits for a confirmed login before opening t
 
   fireEvent.change(screen.getByLabelText('Пароль'), { target: { value: 'fixture-password' } });
   fireEvent.click(screen.getByRole('button', { name: 'Войти' }));
-  expect((await screen.findByRole('alert')).textContent).toContain('Если данные ещё синхронизируются');
+  expect((await screen.findByRole('alert')).textContent).toContain('Неверный логин или пароль');
   expect(onSignedIn).not.toHaveBeenCalled();
 
   fireEvent.click(screen.getByRole('button', { name: 'Войти' }));

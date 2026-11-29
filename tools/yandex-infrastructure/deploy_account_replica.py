@@ -1,6 +1,7 @@
-"""Apply the managed account replica and its single route on trusted main."""
+"""Apply the account writer, Browser Auth and exact Gateway routes on trusted main."""
 
 import base64
+from email.utils import parsedate_to_datetime
 from functools import partial
 import hashlib
 import io
@@ -20,8 +21,9 @@ from deploy_browser_auth import (
     RUNTIME_IAM_TOKEN_URL, TAG as BROWSER_AUTH_TAG, VERSIONS, YandexHttpError, function_bindings,
     function_version_list, has_gateway_invoker, request_api, select_tagged_version, source_package,
 )
+from password_cutover import close_legacy_password_registration
 from web_hosting import (
-    ACCOUNT_REPLICA_PATH, ACCOUNT_REPLICA_TAG, DEXIE_TOKEN_PATH, DEXIE_TOKEN_TAG, FUNCTIONS, GATEWAYS, PASSWORD_LOGIN_PATH,
+    ACCOUNT_REPLICA_PATH, ACCOUNT_REPLICA_TAG, DEXIE_TOKEN_PATH, DEXIE_TOKEN_TAG, FUNCTIONS, GATEWAYS, PASSWORD_LOGIN_PATH, PASSWORD_REGISTER_PATH,
     LOGIN_URL_PATH, LOGIN_URL_TAG, NAME_ACCOUNT_REPLICA_FUNCTION, NAME_BROWSER_AUTH_FUNCTION,
     NAME_GATEWAY, OPERATIONS, WebHostingError, NoRedirect, account_replica_route, await_operation, bucket_name,
     browser_login_url_route, browser_password_login_route, checked_gateway_spec, choose, normalize_gateway_readback, paged_list, resource_id, verified_gateway_domains,
@@ -194,16 +196,20 @@ def package():
 def ensure_version(api, function_id, runtime_id, environment, secrets):
     contents, digest = package()
     fingerprint = FINGERPRINT + digest
-    candidate_tag = "account-" + digest[:24]
+    configuration = json.dumps([environment, secrets], sort_keys=True, separators=(",", ":")).encode()
+    candidate_tag = "account-" + hashlib.sha256(contents + configuration).hexdigest()[:24]
 
     def versions():
         return function_version_list(api, function_id)
 
-    def verify(version):
+    def verify(version, *, serving=False):
         if (not resource_id(version.get("id")) or version.get("functionId") != function_id
                 or version.get("status") != "ACTIVE" or version.get("runtime") != "python312"
                 or version.get("entrypoint") != "index.handler" or version.get("serviceAccountId") != runtime_id
-                or version.get("environment") != environment or version.get("secrets") != secrets
+                or (version.get("environment") != environment and (
+                    not serving or not isinstance(version.get("environment"), dict)
+                    or any(version["environment"].get(key) != environment[key] for key in ("YDB_ENDPOINT", "YDB_DATABASE"))))
+                or version.get("secrets") != secrets
                 or version.get("resources", {}).get("memory") != MEMORY
                 or version.get("executionTimeout") != TIMEOUT):
             raise WebHostingError("Account replica function version differs from the approved configuration.")
@@ -211,10 +217,15 @@ def ensure_version(api, function_id, runtime_id, environment, secrets):
     before = versions()
     old = select_tagged_version(before, ACCOUNT_REPLICA_TAG)
     if old:
-        verify(old)
+        verify(old, serving=True)
         if not re.fullmatch(re.escape(FINGERPRINT) + r"[0-9a-f]{64}", old.get("description", "")):
             raise WebHostingError("Unexpected serving account replica version.")
-    candidate = select_tagged_version(before, candidate_tag)
+    candidate = old if old and old.get("description") == fingerprint and old.get("environment") == environment else None
+    if candidate:
+        readiness_tag = ACCOUNT_REPLICA_TAG
+    else:
+        readiness_tag = candidate_tag
+        candidate = select_tagged_version(before, candidate_tag)
     if not candidate:
         label = "Publish private account replica function version"
         result = await_operation(api, api(VERSIONS, label, {
@@ -230,7 +241,7 @@ def ensure_version(api, function_id, runtime_id, environment, secrets):
     if candidate.get("description") != fingerprint:
         raise WebHostingError("Account replica function package differs from the approved revision.")
 
-    url = f"https://functions.yandexcloud.net/{function_id}?tag={candidate_tag}&readiness=1"
+    url = f"https://functions.yandexcloud.net/{function_id}?tag={readiness_tag}&readiness=1"
     for attempt in range(5):
         try:
             if api(url, "Verify private account replica function and schema") != {"status": "ready"}:
@@ -252,6 +263,11 @@ def ensure_version(api, function_id, runtime_id, environment, secrets):
     if not active or active.get("id") != candidate["id"]:
         raise WebHostingError("Serving account replica version failed readback.")
     verify(active)
+    if candidate_tag in active.get("tags", []):
+        label = "Remove temporary account replica version tag"
+        await_operation(api, api(f"{VERSIONS}/{active['id']}:removeTag", label, {"tag": candidate_tag}), label)
+        if select_tagged_version(versions(), candidate_tag):
+            raise WebHostingError("Account replica temporary tag removal failed readback.")
 
 
 def gateway_state(api, folder):
@@ -344,7 +360,52 @@ def matches_browser_version(version, fields):
     )
 
 
-def activate_browser_identity(api, folder, gateway, spec, deploy_sa, browser_sa, endpoint, database_path):
+def version_retry_delay(retry_after, attempt):
+    try:
+        seconds = int(retry_after) if retry_after and retry_after.isascii() and retry_after.isdecimal() else (
+            parsedate_to_datetime(retry_after).timestamp() - time.time() if retry_after else 0)
+    except (ValueError, TypeError, OverflowError):
+        seconds = 0
+    return max(2 ** (attempt + 1), seconds)
+
+
+def prepare_browser_version(api, function_id, fields, content, tag, versions):
+    label = f"Publish verified browser identity candidate for {tag}"
+    for attempt in range(4):
+        candidate = next((version for version in versions if matches_browser_version(version, fields)), None)
+        if candidate:
+            return candidate, versions
+        # An accepted operation may appear in the list before it is active.
+        # Wait rather than issuing another create for the same configuration.
+        pending = any(resource_id(version.get("id")) and version.get("status") == "CREATING"
+                      and all(version.get(key) == value for key, value in fields.items()) for version in versions)
+        delay = version_retry_delay(None, attempt)
+        if not pending:
+            try:
+                operation = api(VERSIONS, label, {
+                    **fields, "content": base64.b64encode(content).decode("ascii"), "tag": [],
+                })
+            except YandexHttpError as exc:
+                if exc.status not in (429, 500, 502, 503, 504) or attempt == 3:
+                    raise
+                delay = version_retry_delay(exc.retry_after, attempt)
+                if delay > 30:
+                    raise WebHostingError(f"{label}: HTTP {exc.status}; Retry-After exceeds the release retry budget.") from None
+                print(f"{label}: HTTP {exc.status}; checking versions again in {delay:.0f}s.", flush=True)
+            else:
+                published = await_operation(api, operation, label)
+                versions = function_version_list(api, function_id)
+                candidate = next((version for version in versions if version.get("id") == published.get("id")), None)
+                if not candidate or not matches_browser_version(candidate, fields):
+                    raise WebHostingError(f"Browser candidate failed readback for {tag}.")
+                return candidate, versions
+        if attempt < 3:
+            time.sleep(delay)
+            versions = function_version_list(api, function_id)
+    raise WebHostingError(f"{label}: existing candidate is still pending.")
+
+
+def activate_browser_identity(api, folder, gateway, spec, deploy_sa, browser_sa, endpoint, database_path, *, domains=()):
     browser = find(api, FUNCTIONS, folder, "functions", NAME_BROWSER_AUTH_FUNCTION)
     if not browser or browser.get("status") != "ACTIVE" or not resource_id(browser.get("id")):
         raise WebHostingError("Existing active browser auth function is required.")
@@ -421,7 +482,8 @@ def activate_browser_identity(api, folder, gateway, spec, deploy_sa, browser_sa,
             raise WebHostingError(f"Unexpected browser auth baseline for {tag}.")
         environment = {**current["environment"], "MEZFIT_BROWSER_YDB_IDENTITY_ENABLED": "true",
                        "MEZFIT_BROWSER_ACCOUNT_YDB_PATH": database_path,
-                       "MEZFIT_PASSWORD_AUTH_ENABLED": password_enabled}
+                       "MEZFIT_PASSWORD_AUTH_ENABLED": password_enabled,
+                       "MEZFIT_PASSWORD_HOSTS": ",".join(sorted(domains))}
         if current.get("description") == fingerprint and current["environment"] == environment:
             candidates[tag] = current
             continue
@@ -430,18 +492,7 @@ def activate_browser_identity(api, folder, gateway, spec, deploy_sa, browser_sa,
         # Preserve version-level settings that may differ between the serving tags.
         fields.update({key: current[key] for key in BROWSER_VERSION_OPTIONS if current.get(key)})
         fields.update(environment=environment, description=fingerprint)
-        # The source fingerprint and version settings let a retry reuse the
-        # prepared version without consuming another tag on the function.
-        candidate = next((version for version in versions if matches_browser_version(version, fields)), None)
-        if not candidate:
-            label = f"Publish verified browser identity candidate for {tag}"
-            published = await_operation(api, api(VERSIONS, label, {
-                **fields, "content": base64.b64encode(content).decode("ascii"), "tag": [],
-            }), label)
-            versions = function_version_list(api, function_id)
-            candidate = next((version for version in versions if version.get("id") == published.get("id")), None)
-            if not candidate or not matches_browser_version(candidate, fields):
-                raise WebHostingError(f"Browser candidate failed readback for {tag}.")
+        candidate, versions = prepare_browser_version(api, function_id, fields, content, tag, versions)
         candidates[tag] = candidate
 
     fresh_gateway, fresh_spec = gateway_state(api, folder)
@@ -479,7 +530,13 @@ def main():
     def patch(url, label, payload):
         return request(url, label, payload, method="PATCH")
 
+    password_enabled = os.environ.get("MEZFIT_PASSWORD_AUTH_ENABLED", "") or "false"
+    if password_enabled not in {"true", "false"}:
+        raise WebHostingError("MEZFIT_PASSWORD_AUTH_ENABLED must be true or false.")
     gateway, baseline = gateway_state(api, folder)
+    domains = verified_gateway_domains(gateway, folder, api)
+    if "mezfit.online" not in domains:
+        raise WebHostingError("Production Gateway is missing the verified mezfit.online domain.")
     secret = find(api, LOCKBOX, folder, "secrets", NAME)
     if secret:
         if secret.get("description") != MANAGED or not resource_id(secret.get("id")):
@@ -502,7 +559,7 @@ def main():
         raise WebHostingError("Deployment and runtime identities must differ.")
     browser_runtime = find(api, IAM_SERVICE_ACCOUNTS, folder, "serviceAccounts", RUNTIME_ACCOUNT_NAME)
     browser_runtime_id = browser_runtime.get("id") if browser_runtime else None
-    if browser_runtime and (not resource_id(browser_runtime_id) or browser_runtime_id == deploy_sa):
+    if not resource_id(browser_runtime_id) or browser_runtime_id == deploy_sa:
         raise WebHostingError("Unexpected existing browser auth runtime identity.")
     ensure_ydb_binding(api, database["id"], runtime_id, token, browser_runtime_id=browser_runtime_id)
     if browser_runtime_id:
@@ -518,10 +575,24 @@ def main():
         store = connect(endpoint, database_path, ydb.AccessTokenCredentials(token), timeout=15)
         try:
             verify_schema(store, create=True)
+            def check_credentials(session):
+                query = """
+                    SELECT COUNT(*) AS duplicate_count FROM (
+                        SELECT login FROM account_replica WHERE login IS NOT NULL
+                        GROUP BY login HAVING COUNT(*) > 1
+                    ) AS duplicates;
+                """
+                with session.transaction(ydb.SerializableReadWrite()) as tx:
+                    return tx.execute(query, commit_tx=True,
+                                      settings=ydb.BaseRequestSettings().with_timeout(10))[0].rows[0].duplicate_count
+            if pool.retry_operation_sync(check_credentials):
+                raise WebHostingError("YDB contains duplicate reserved logins; resolve before releasing password registration.")
         finally:
             pool, driver, _ = store
             pool.stop()
             driver.stop()
+    except WebHostingError:
+        raise
     except Exception:
         raise WebHostingError("Account replica table creation or schema readback failed; check YDB deploy permissions.") from None
 
@@ -532,7 +603,10 @@ def main():
     ensure_binding(api, f"{FUNCTIONS}/{function_id}:updateAccessBindings",
                    lambda: function_bindings(api, function_id),
                    binding("functions.functionInvoker", deploy_sa), "Grant the Gateway private function invocation")
-    ensure_version(api, function_id, runtime_id, {"YDB_ENDPOINT": endpoint, "YDB_DATABASE": database_path}, secrets)
+    ensure_version(api, function_id, runtime_id, {
+        "YDB_ENDPOINT": endpoint, "YDB_DATABASE": database_path,
+        "MEZFIT_PASSWORD_AUTH_ENABLED": password_enabled, "MEZFIT_PASSWORD_HOSTS": ",".join(sorted(domains)),
+    }, secrets)
     if function_bindings(api, function_id) != [binding("functions.functionInvoker", deploy_sa)]:
         raise WebHostingError("Function invocation bindings changed before Gateway activation.")
     current_secret = find(api, LOCKBOX, folder, "secrets", NAME)
@@ -542,11 +616,15 @@ def main():
     gateway, active_spec = gateway_state(api, folder)
     verify_unsigned_post(opener, gateway, folder, api)
     print("Account replica: schema and private runtime ready; exact Gateway POST verified (401 without caller secret).")
-    if browser_runtime_id:
-        browser_id = activate_browser_identity(
-            api, folder, gateway, active_spec, deploy_sa, browser_runtime_id, endpoint, database_path)
-        configure_route(api, patch, folder, gateway, active_spec,
-                        browser_password_login_route(browser_id, deploy_sa), path=PASSWORD_LOGIN_PATH)
+    browser_id = activate_browser_identity(
+        api, folder, gateway, active_spec, deploy_sa, browser_runtime_id, endpoint, database_path, domains=domains)
+    configure_route(api, patch, folder, gateway, active_spec,
+                    browser_password_login_route(browser_id, deploy_sa), path=PASSWORD_LOGIN_PATH)
+    gateway, active_spec = gateway_state(api, folder)
+    if PASSWORD_REGISTER_PATH not in active_spec["paths"]:
+        close_legacy_password_registration()
+    configure_route(api, patch, folder, gateway, active_spec,
+                    account_replica_route(function_id, deploy_sa), path=PASSWORD_REGISTER_PATH)
 
 
 if __name__ == "__main__":

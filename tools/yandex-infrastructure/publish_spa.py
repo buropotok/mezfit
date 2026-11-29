@@ -1,4 +1,4 @@
-"""Owner-confirmed publication of dist/ to Yandex Object Storage using OIDC IAM.
+"""Publication from trusted main of dist/ to Yandex Object Storage using OIDC IAM.
 
 Never deletes objects. Uploads index.html last so an HTML release cannot
 reference files that have not been uploaded yet. Independent from CF deploy.
@@ -17,7 +17,6 @@ from urllib.request import Request, urlopen, build_opener
 from web_hosting import NoRedirect, WebHostingError, bucket_name, inspect, request_json
 
 STORAGE_OBJECTS = "https://storage.yandexcloud.net"
-CONFIRM = "PUBLISH_MEZFIT_WEB"
 
 
 def files_to_publish(directory):
@@ -68,16 +67,19 @@ def headers_for(name):
     }
 
 
-def publish(directory, bucket, iam_token, upload):
+def publish(directory, bucket, iam_token, upload, *, commit=None):
     files = files_to_publish(directory)
     print(f"Publishing {len(files)} dist objects to bucket {bucket}; no deletions.")
     index_content = (Path(directory) / "index.html").read_bytes()
     if not index_content:
         raise WebHostingError("SPA index.html is unexpectedly empty.")
+    if commit:
+        index_content += f"\n<!-- mezfit-release: {commit} -->\n".encode("ascii")
     for name, path in files:
-        contents = path.read_bytes()
+        contents = index_content if name == "index.html" else path.read_bytes()
         upload(bucket, name, contents, headers_for(name))
     print(f"Published index.html SHA-256: {hashlib.sha256(index_content).hexdigest()}")
+    return index_content
 
 
 def main():
@@ -85,8 +87,11 @@ def main():
     token = os.environ.get("YC_IAM_TOKEN", "")
     if not re.fullmatch(r"[a-z0-9]+", folder) or not token:
         raise WebHostingError("Missing Yandex folder ID or short-lived IAM token.")
-    if os.environ.get("CONFIRM") != CONFIRM:
-        raise WebHostingError("Explicit publication confirmation missing.")
+    commit = os.environ.get("GITHUB_SHA", "")
+    if (os.environ.get("GITHUB_REPOSITORY") != "buropotok/mezfit"
+            or os.environ.get("GITHUB_REF") != "refs/heads/main"
+            or not re.fullmatch(r"[a-f0-9]{40}", commit)):
+        raise WebHostingError("SPA publication requires the trusted repository and a main commit.")
 
     opener = build_opener(NoRedirect())
     def api(url, label, payload=None):
@@ -111,7 +116,17 @@ def main():
         except (URLError, OSError):
             raise WebHostingError(f"Object {key}: upload failed; re-run to overwrite safely.") from None
 
-    publish("dist", bucket_name(folder), token, upload)
+    expected = publish("dist", bucket_name(folder), token, upload, commit=commit)
+    try:
+        request = Request(f"https://mezfit.online/?release={commit}", headers={"Cache-Control": "no-cache"})
+        with opener.open(request, timeout=20) as response:
+            served = response.read(len(expected) + 1)
+    except (URLError, OSError) as exc:
+        status = exc.code if isinstance(exc, HTTPError) else type(exc).__name__
+        raise WebHostingError(f"SPA readback failed: {status}.") from None
+    if served != expected:
+        raise WebHostingError("Gateway did not serve the exact index.html for this main commit.")
+    print(f"Verified SPA release {commit} on mezfit.online.")
 
 
 if __name__ == "__main__":

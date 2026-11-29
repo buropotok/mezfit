@@ -42,7 +42,10 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install the replica SDK
-        run: python3 -m pip install -r tools/yandex-infrastructure/requirements-account-replica-deploy.txt
+        run: >-
+          python3 -m pip install
+          -r tools/yandex-infrastructure/requirements-account-replica-deploy.txt
+          -r tools/yandex-infrastructure/account-replica/requirements.txt
       - name: Start disposable YDB
         run: |
           docker run --detach --name replica-ydb --hostname localhost \

@@ -40,3 +40,26 @@ class BrowserPasswordRouteTest(unittest.TestCase):
             with self.assertRaises(WebHostingError):
                 verify_gateway(cloud.gateway, FOLDER, bucket, cloud)
         self.assertEqual(len(cloud.writes), 1)
+
+    def test_password_registration_has_one_exact_route_on_the_private_writer(self):
+        from web_hosting import PASSWORD_REGISTER_PATH
+
+        cloud = GatewayCloud()
+        bucket = bucket_name(FOLDER)
+        cloud.spec = browser_auth_gateway_spec(bucket, "function1", SA, popup=True, dexie_tokens=True)
+        cloud.spec["paths"][ACCOUNT_REPLICA_PATH] = account_replica_route("function2", SA)
+        original = deepcopy(cloud.spec)
+        route = account_replica_route("function2", SA)
+
+        def update(url, label, payload):
+            return cloud.update(url, label, payload, "PATCH")
+
+        with patch.dict("os.environ", {"YC_DEPLOY_SA_ID": SA}):
+            configure_route(cloud, update, FOLDER, cloud.gateway, original, route, path=PASSWORD_REGISTER_PATH)
+            verify_gateway(cloud.gateway, FOLDER, bucket, cloud)
+            after = normalize_gateway_readback(cloud.spec, cloud.gateway["domain"])
+            self.assertEqual(after["paths"].pop(PASSWORD_REGISTER_PATH), route)
+            self.assertEqual(after, normalize_gateway_readback(original, cloud.gateway["domain"]))
+            cloud.spec["paths"][PASSWORD_REGISTER_PATH] = account_replica_route("function1", SA)
+            with self.assertRaises(WebHostingError):
+                verify_gateway(cloud.gateway, FOLDER, bucket, cloud)

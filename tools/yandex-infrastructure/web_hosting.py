@@ -145,6 +145,7 @@ def gateway_spec(bucket):
 
 LOGIN_URL_PATH = "/auth/telegram-login"
 LOGIN_URL_TAG = "browser-login-url"
+PASSWORD_REGISTER_PATH = "/auth/password/register"
 PASSWORD_LOGIN_PATH = "/auth/password/login"
 DEXIE_TOKEN_PATH = "/api/dexie-cloud/tokens"
 DEXIE_TOKEN_TAG = "browser-dexie-tokens"
@@ -398,7 +399,7 @@ def checked_gateway_spec(gateway, folder_id, bucket, api, *, reject_account_repl
                 fallback if normalized["paths"][LOGIN_URL_PATH] == fallback else route)
     else:
         expected_spec = gateway_spec(bucket)
-    if isinstance(paths, dict) and ACCOUNT_REPLICA_PATH in paths:
+    if isinstance(paths, dict) and (ACCOUNT_REPLICA_PATH in paths or PASSWORD_REGISTER_PATH in paths):
         if reject_account_replica:
             raise WebHostingError("Account replica route is active; disable it before changing browser-auth routes.")
         receiver = choose(paged_list(api, FUNCTIONS, folder_id, "functions",
@@ -406,8 +407,10 @@ def checked_gateway_spec(gateway, folder_id, bucket, api, *, reject_account_repl
                           NAME_ACCOUNT_REPLICA_FUNCTION, folder_id, "Account replica function")
         if not receiver or receiver.get("status") != "ACTIVE":
             raise WebHostingError("Account replica route requires the active managed function.")
-        expected_spec["paths"][ACCOUNT_REPLICA_PATH] = account_replica_route(
-            receiver.get("id"), os.environ.get("YC_DEPLOY_SA_ID", ""))
+        for path in (ACCOUNT_REPLICA_PATH, PASSWORD_REGISTER_PATH):
+            if path in paths:
+                expected_spec["paths"][path] = account_replica_route(
+                    receiver.get("id"), os.environ.get("YC_DEPLOY_SA_ID", ""))
     expected = normalize_gateway_readback(expected_spec, gateway.get("domain"))
     normalized = normalize_gateway_readback(actual, gateway.get("domain"), approved_domains)
     differences = spec_diff_paths(expected, normalized)

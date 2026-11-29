@@ -130,3 +130,14 @@ it.each([false, true])('only shows the entire rejected token in explicit diagnos
     window.history.replaceState(null, '', originalUrl);
   }
 });
+
+it('keeps Telegram preparation and SDK out of the password-first browser path', async () => {
+  render(<BrowserTelegramLogin onPasswordSession={vi.fn()} />);
+  const register = await screen.findByRole('button', { name: 'Зарегистрироваться' });
+  expect(prepareBrowserLogin).not.toHaveBeenCalled();
+  expect(loadTelegramLoginSdk).not.toHaveBeenCalled();
+  fireEvent.click(register);
+  expect(await screen.findByRole('button', { name: 'Создать аккаунт' })).toBeTruthy();
+  expect(prepareBrowserLogin).not.toHaveBeenCalled();
+  expect(loadTelegramLoginSdk).not.toHaveBeenCalled();
+});

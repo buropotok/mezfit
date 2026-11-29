@@ -82,8 +82,9 @@ SOURCE = Path(__file__).parent / "browser-auth" / "index.js"
 
 
 class YandexHttpError(WebHostingError):
-    def __init__(self, label, status, *, nonce_policy_readback=None):
+    def __init__(self, label, status, *, nonce_policy_readback=None, retry_after=None):
         self.status = status
+        self.retry_after = retry_after
         self.nonce_policy_readback = nonce_policy_readback
         super().__init__(f"{label}: HTTP {status}; inspect scoped Yandex IAM and resource state.")
 
@@ -201,7 +202,8 @@ def request_api(opener, token, url, label, payload=None, method=None, *, status_
                 nonce_policy_readback = f"HTTP {probe_error.status}"
             except WebHostingError:
                 nonce_policy_readback = "response unavailable or invalid"
-        raise YandexHttpError(label, error.code, nonce_policy_readback=nonce_policy_readback) from None
+        raise YandexHttpError(label, error.code, nonce_policy_readback=nonce_policy_readback,
+                              retry_after=error.headers.get("Retry-After") if error.headers else None) from None
     except (URLError, OSError, ValueError, ElementTree.ParseError):
         raise WebHostingError(f"{label}: Yandex API response unavailable or invalid.") from None
     if not isinstance(result, dict):

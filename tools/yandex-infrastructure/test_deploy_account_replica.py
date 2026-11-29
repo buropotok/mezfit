@@ -104,13 +104,17 @@ class AccountReplicaDeployContracts(unittest.TestCase):
         with self.assertRaises(WebHostingError):
             pinned_secret(secret | {"deletionProtection": False})
 
-    def test_production_workflow_only_runs_on_main_push_with_shared_gateway_lock(self):
+    def test_production_workflow_runs_on_main_with_shared_gateway_lock(self):
         workflows = Path(__file__).resolve().parents[2] / ".github" / "workflows"
         apply = (workflows / "deploy-mezfit-account-replica.yml").read_text()
         self.assertIn("push:\n    branches: [main]", apply)
         self.assertIn("github.repository == 'buropotok/mezfit'", apply)
         self.assertIn("github.ref == 'refs/heads/main'", apply)
-        self.assertNotIn("workflow_dispatch", apply)
+        self.assertIn("workflow_dispatch:", apply)
+        self.assertIn("github.actor == github.repository_owner", apply)
+        self.assertIn("needs: apply", apply)
+        self.assertIn("needs.apply.outputs.release == 'true'", apply)
+        self.assertNotIn("paths:", apply)
         self.assertNotIn("pull_request", apply)
         self.assertNotIn("confirm", apply)
         self.assertIn("secrets.MEZFIT_ACCOUNT_REPLICATION_SECRET", apply)

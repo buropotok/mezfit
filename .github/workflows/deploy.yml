@@ -82,7 +82,6 @@ jobs:
           MEZFIT_ACCOUNT_REPLICATION_SECRET: ${{ secrets.MEZFIT_ACCOUNT_REPLICATION_SECRET }}
           TELEGRAM_BOT_WEBHOOK_SECRET: ${{ secrets.TELEGRAM_BOT_WEBHOOK_SECRET }}
           TELEGRAM_BOT_INVITES_ENABLED: ${{ vars.TELEGRAM_BOT_INVITES_ENABLED }}
-          MEZFIT_PASSWORD_AUTH_ENABLED: ${{ vars.MEZFIT_PASSWORD_AUTH_ENABLED }}
           TELEGRAM_BOT_LOGIN_URL_ENABLED: ${{ vars.TELEGRAM_BOT_LOGIN_URL_ENABLED }}
         shell: bash
         run: |
@@ -130,7 +129,6 @@ jobs:
           fi
           stage "Prepare Worker deployment configuration"
           deploy_args=(
-            --var "MEZFIT_PASSWORD_AUTH_ENABLED:${MEZFIT_PASSWORD_AUTH_ENABLED:-false}"
             --var "TELEGRAM_BOT_LOGIN_URL_ENABLED:${TELEGRAM_BOT_LOGIN_URL_ENABLED:-false}"
           )
           if [[ -n "$MEZFIT_ACCOUNT_REPLICATION_SECRET" || -n "$TELEGRAM_BOT_WEBHOOK_SECRET" ]]; then
