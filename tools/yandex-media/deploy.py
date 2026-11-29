@@ -123,6 +123,15 @@ def deploy():
     query = urlencode({"functionId": function_id, "tag": "$latest"})
     previous = latest()
     settings = runtime_settings(previous)
+    media_public_key = os.environ.get("MEZFIT_MEDIA_DELEGATION_PUBLIC_KEY", "")
+    if media_public_key:
+        if not re.fullmatch(r"[A-Za-z0-9_-]{80,160}", media_public_key):
+            raise DeployError("Invalid media delegation public key format.")
+        if any(binding["environmentVariable"] == "MEZFIT_MEDIA_DELEGATION_PUBLIC_KEY"
+               for binding in settings.get("secrets", [])):
+            raise DeployError("Media public key has an unexpected Lockbox binding.")
+        settings = {**settings, "environment": {**settings.get("environment", {}),
+                    "MEZFIT_MEDIA_DELEGATION_PUBLIC_KEY": media_public_key}}
     print(f"Current version: {previous['id']}", flush=True)
     if check_only == "true":
         print("OIDC, version read access and signer configuration checks passed.")
