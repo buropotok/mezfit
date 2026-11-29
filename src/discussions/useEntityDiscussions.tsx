@@ -99,9 +99,10 @@ export function useEntityDiscussions(target: EntityDiscussionTarget | null,
     return () => onNavigationContextChange(null);
   }, [draftPromptOpen, options?.draftGuard?.kind, onNavigationContextChange, sourceNavigation, closeDraftPrompt]);
   const canOpen = Boolean(enabled && cloud && target && onNavigationContextChange);
-  const canRecordVideo = canOpen && Boolean(repository?.supportsMedia);
+  const canRecordVideo = canOpen && !cloud?.browserSession && Boolean(repository?.supportsMedia);
   const openTarget: OpenEntityDiscussion = (nextTarget, action) => {
-    if (action === 'record-video' && options?.isTargetAvailable?.(nextTarget) === false) return;
+    if (action === 'record-video'
+      && (cloud?.browserSession || options?.isTargetAvailable?.(nextTarget) === false)) return;
     if (!enabled || !cloud || !onNavigationContextChange) return;
     if (options?.draftGuard) { setDraftPromptOpen(true); return; }
     setOpened({ target: nextTarget, parent: sourceNavigation, account, recording: action === 'record-video' });

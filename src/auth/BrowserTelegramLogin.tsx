@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { ApiError, completeBrowserLogin, getBrowserSession, logoutBrowserSession, prepareBrowserLogin } from '../api';
 import { BrowserDexieDiagnostic } from '../diagnostics/BrowserDexieDiagnostic';
 import { Button, Surface, Text, TextArea } from '../ui';
-import type { BrowserIdentity } from './browserSession';
+import { BrowserPasswordForm } from './BrowserPasswordForm';
+import type { BrowserIdentity, PasswordBrowserIdentity } from './browserSession';
 import { loadTelegramLoginSdk } from './telegramLoginSdk';
 
 type BrowserAuthState =
@@ -19,10 +20,13 @@ type LoginAttempt =
 const SESSION_CHECK_TIMEOUT_MS = 15_000;
 
 /**
- * Browser OIDC identity does not grant Mini App initData. The verified browser
- * identity stays on this screen until the browser app bootstrap is wired up.
+ * The browser entry restores the signed session. Telegram OIDC keeps its
+ * existing browser identity screen, while password sessions open the workspace.
  */
-export function BrowserTelegramLogin() {
+export function BrowserTelegramLogin({ onPasswordSession }: {
+  onPasswordSession?: (identity: PasswordBrowserIdentity) => void;
+} = {}) {
+  const [passwordMode, setPasswordMode] = useState<'login' | 'register' | null>(null);
   const [state, setState] = useState<BrowserAuthState>({ status: 'loading' });
   const [sessionCheck, setSessionCheck] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -40,7 +44,12 @@ export function BrowserTelegramLogin() {
     const timeout = window.setTimeout(() => controller.abort(), SESSION_CHECK_TIMEOUT_MS);
     void getBrowserSession(controller.signal).then(identity => {
       if (active) {
-        setState(identity ? { status: 'signed-in', identity } : { status: 'signed-out' });
+        if (identity && identity.telegramUserId === null && onPasswordSession) {
+          onPasswordSession(identity);
+        } else {
+          setState(identity && identity.telegramUserId !== null
+            ? { status: 'signed-in', identity } : { status: 'signed-out' });
+        }
       }
     }).catch((error: unknown) => {
       if (!active) return;
@@ -54,10 +63,10 @@ export function BrowserTelegramLogin() {
       window.clearTimeout(timeout);
       controller.abort();
     };
-  }, [sessionCheck]);
+  }, [sessionCheck, onPasswordSession]);
 
   useEffect(() => {
-    if (state.status !== 'signed-out') return;
+    if (state.status !== 'signed-out' || passwordMode) return;
     const controller = new AbortController();
     let active = true;
     const startedAt = Date.now();
@@ -123,7 +132,7 @@ export function BrowserTelegramLogin() {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [state.status, retry, debugTokenEnabled]);
+  }, [state.status, retry, debugTokenEnabled, passwordMode]);
 
   async function signOut() {
     setDebugToken(null);
@@ -143,7 +152,7 @@ export function BrowserTelegramLogin() {
       <Surface as="section">
         <div style={{ display: 'grid', gap: 16, padding: 20, width: 'min(86vw, 440px)' }}>
           <Text variant="caption">MEZFIT</Text>
-          <Text variant="large-title">Авторизация через Telegram</Text>
+          <Text variant="large-title">Вход в Mezfit</Text>
           {state.status === 'loading' ? (
             <Text>Проверяем браузерную сессию…</Text>
           ) : state.status === 'signed-in' ? (
@@ -171,8 +180,15 @@ export function BrowserTelegramLogin() {
                 Повторить проверку
               </Button>
             </>
+          ) : passwordMode && onPasswordSession ? (
+            <BrowserPasswordForm initialMode={passwordMode} onSignedIn={onPasswordSession}
+              onBack={() => setPasswordMode(null)} />
           ) : (
             <>
+              {onPasswordSession && <>
+                <Button onClick={() => setPasswordMode('login')}>Войти по логину и паролю</Button>
+                <Button variant="secondary" onClick={() => setPasswordMode('register')}>Зарегистрироваться</Button>
+              </>}
               <Text>Подтвердите вход в Telegram, чтобы связать браузерную сессию с вашим аккаунтом.</Text>
               <Button disabled={attempt.status === 'preparing' || attempt.status === 'active'} onClick={() => {
                 if (attempt.status === 'legacy') window.location.assign('/auth/start');
@@ -184,9 +200,6 @@ export function BrowserTelegramLogin() {
               {attempt.status === 'preparing' && <Text variant="footnote">Подготавливаем вход…</Text>}
               {attempt.status === 'active' && <Text variant="footnote">Завершите вход в окне Telegram.</Text>}
               {attempt.status === 'error' && <Text variant="footnote">{attempt.message}</Text>}
-              <Text variant="footnote" tone="muted">
-                Для полной работы приложения пока откройте @mezfit_bot в Telegram.
-              </Text>
             </>
           )}
           {debugTokenEnabled && debugToken !== null && (

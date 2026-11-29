@@ -187,6 +187,7 @@ interface SettingsPageProps {
   onNavigationContextChange: (context: NavigationContext | null) => void;
   initialScreenDiagnosticsOpen?: boolean;
   onScreenDiagnosticsDeepLinkConsumed?: () => void;
+  browserLogout?: { state: 'idle' | 'pending' | 'error'; onClick: () => void };
   previewWidth?: 320 | null;
   onPreviewWidthChange?: (width: 320 | null) => void;
 }
@@ -293,6 +294,7 @@ export function SettingsPage({
   onScreenDiagnosticsDeepLinkConsumed,
   previewWidth = null,
   onPreviewWidthChange,
+  browserLogout,
 }: SettingsPageProps) {
   const cloud = useCloudConnections();
   const accountDatabase = cloud?.db;
@@ -409,7 +411,14 @@ export function SettingsPage({
           </span>
         </GlassSurface>
 
-        <WorkoutReminderSettings role={activeRole} glassBlur={effectiveGlassBlur} />
+        {browserLogout ? (
+          <GlassSurface component="section" wrapContent={false} preset="modalTuned" optics={false} blur={effectiveGlassBlur} shape={{ radius: 16 }} className="settings-page__section">
+            <Button variant="secondary" disabled={browserLogout.state === 'pending'} onClick={browserLogout.onClick}>
+              {browserLogout.state === 'pending' ? 'Выходим…' : 'Выйти из аккаунта'}
+            </Button>
+            {browserLogout.state === 'error' && <Text variant="footnote" role="alert">Не удалось выйти. Попробуйте ещё раз.</Text>}
+          </GlassSurface>
+        ) : <WorkoutReminderSettings role={activeRole} glassBlur={effectiveGlassBlur} />}
 
         <GlassSurface component="section" wrapContent={false} preset="modalTuned" optics={false} blur={effectiveGlassBlur} shape={{ radius: 16 }} className="settings-page__section">
           <Text variant="title">Интерфейс</Text>
@@ -426,7 +435,7 @@ export function SettingsPage({
 
         <GlassSurface component="section" wrapContent={false} preset="modalTuned" optics={false} blur={effectiveGlassBlur} shape={{ radius: 16 }} className="settings-page__data-reset-entry">
           <Text variant="title">Хранилище</Text>
-          <label className="settings-page__glass-field">
+          {!browserLogout && <label className="settings-page__glass-field">
             <Text variant="body">Копировать медиа из чатов в резервное облако</Text>
             <Toggle
               component="span"
@@ -439,7 +448,7 @@ export function SettingsPage({
                 setMediaBackupError(!saved);
               }}
             />
-          </label>
+          </label>}
           {mediaBackupError && (
             <Text variant="footnote" role="alert">Не удалось сохранить настройку на устройстве.</Text>
           )}
@@ -464,13 +473,13 @@ export function SettingsPage({
 
   if (syncHistoryOpen) return <SyncHistoryPanel glassBlur={effectiveGlassBlur} />;
 
+  const accountUserId = cloud?.actorUserId.startsWith('tg:') ? cloud.actorUserId.slice(3) : null;
   if (dataResetOpen) return <ResetLocalDataSettings glassBlur={effectiveGlassBlur}
     estimateAccountBytes={estimateAccountBytes}
-    telegramUserId={cloud?.actorUserId.startsWith('tg:') ? cloud.actorUserId.slice(3) : null}
+    telegramUserId={accountUserId}
     onClear={selection => {
-    const telegramUserId = cloud?.actorUserId.startsWith('tg:') ? cloud.actorUserId.slice(3) : null;
-    if (!telegramUserId) throw new Error('NO_LOCAL_DATABASE_ACCOUNT');
-    requestLocalDataReset(telegramUserId, selection);
+    if (!accountUserId) throw new Error('NO_LOCAL_DATABASE_ACCOUNT');
+    requestLocalDataReset(accountUserId, selection);
     window.location.reload();
   }} />;
 

@@ -49,5 +49,6 @@ jobs:
           YC_DEPLOY_SA_ID: ${{ vars.YC_DEPLOY_SA_ID }}
           YC_FOLDER_ID: ${{ vars.YC_FOLDER_ID }}
           YC_IAM_TOKEN: ${{ steps.yc_iam.outputs.token }}
+          MEZFIT_PASSWORD_AUTH_ENABLED: ${{ vars.MEZFIT_PASSWORD_AUTH_ENABLED }}
           MEZFIT_ACCOUNT_REPLICATION_SECRET: ${{ secrets.MEZFIT_ACCOUNT_REPLICATION_SECRET }}
         run: python3 tools/yandex-infrastructure/deploy_account_replica.py

@@ -39,6 +39,7 @@ export function projectCloudSyncState(state: MezfitCloudDatabase['cloud']['syncS
 interface CloudConnectionsValue {
   db: MezfitCloudDatabase;
   actorUserId: string;
+  browserSession?: boolean;
   clients: CloudContact[];
   coaches: CloudContact[];
   /** Own profile, scoped to each server-validated coach/client relationship. */
@@ -219,14 +220,21 @@ function hasRejectedContacts(snapshot: Pick<Awaited<ReturnType<typeof readContac
 
 const INVALID_CONTACTS_MESSAGE = 'Облачная связь найдена, но не прошла проверку. Повторите синхронизацию.';
 
-export function CloudConnectionsProvider({
-  telegramUserId, initData, children,
-}: { telegramUserId: string; initData: string; children: ReactNode }) {
-  const db = useMemo(() => createCloudDatabase(telegramUserId, initData), [telegramUserId, initData]);
+type CloudConnectionsProps = { children: ReactNode } & (
+  { telegramUserId: string; initData: string; browserUserId?: never }
+  | { browserUserId: string; telegramUserId?: never; initData?: never }
+);
+
+export function CloudConnectionsProvider({ telegramUserId, browserUserId, initData, children }: CloudConnectionsProps) {
+  const userId = browserUserId ?? telegramUserId;
+  const db = useMemo(() => browserUserId !== undefined
+    ? createCloudDatabase(browserUserId, { source: 'browser' })
+    : createCloudDatabase(telegramUserId, initData), [browserUserId, initData, telegramUserId]);
   const avatarUrls = useMemo(() => new ContactAvatarUrls(), [db]);
   useEffect(() => () => avatarUrls.dispose(), [avatarUrls]);
   const notificationBudget = useMemo(() => createSyncNotificationBudget(), []);
-  const actorUserId = `tg:${telegramUserId}`;
+  const actorUserId = `tg:${userId}`;
+  const browserSession = browserUserId !== undefined;
   const userAvatarSources = useMemo(() => new UserAvatarSources(new UserAvatarRepository(db, actorUserId), actorUserId), [db, actorUserId]);
   useEffect(() => () => userAvatarSources.dispose(), [userAvatarSources]);
   const syncHistory = useMemo(() => new SessionSyncHistory(actorUserId), [actorUserId]);
@@ -388,6 +396,8 @@ export function CloudConnectionsProvider({
   // Telegram may keep the WebView mounted while the user changes their photo.
   // Refresh the signed user's profile once more when returning to the Mini App.
   useEffect(() => {
+    const telegramAuth = initData;
+    if (!telegramAuth) return;
     let active = true;
     let running = false;
     let rerunWhenIdle = false;
@@ -399,7 +409,7 @@ export function CloudConnectionsProvider({
         return;
       }
       running = true;
-      void syncCloudContactProfile(initData)
+      void syncCloudContactProfile(telegramAuth)
         .then((changed) => {
           if (active && changed) void db.cloud.sync({ purpose: 'pull', wait: false }).catch(() => {});
         })
@@ -485,9 +495,9 @@ export function CloudConnectionsProvider({
   }, [db]);
 
   const value = useMemo<CloudConnectionsValue>(() => ({
-    db, actorUserId, clients, coaches, selfAvatars, status, error, syncStatus, syncError, syncHistory,
+    db, actorUserId, browserSession, clients, coaches, selfAvatars, status, error, syncStatus, syncError, syncHistory,
     refresh, retrySync, loadAvatar, avatarUrls, userAvatarSources, avatarLoadRevision,
-  }), [db, actorUserId, clients, coaches, selfAvatars, status, error, syncStatus, syncError, syncHistory,
+  }), [db, actorUserId, browserSession, clients, coaches, selfAvatars, status, error, syncStatus, syncError, syncHistory,
     refresh, retrySync, loadAvatar, avatarUrls, userAvatarSources, avatarLoadRevision]);
 
   return <Context.Provider value={value}>

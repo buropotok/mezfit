@@ -33,3 +33,55 @@ cookie `__Host-mz_browser_session` с текущим сроком до 400 дн�
   в CPU-лимит Worker. Подключить формы, браузерный запуск приложения, Dexie,
   локальные базы и Yandex Media. Добавление пароля к Telegram-аккаунту и
   привязка Telegram относятся к этапу 5В.
+
+## Этап 5Б. Браузерный вход
+
+- Форма регистрации отправляет JSON на существующий Worker
+  `https://mezfit.buropotok.workers.dev/api/auth/password/register`. Только этот
+  маршрут допускает CORS для `https://mezfit.online` и `https://mezfit.ru`.
+  Cookie браузера туда не отправляется. HTTP 201 означает создание аккаунта
+  в D1. У отсутствующей в YDB записи тот же HTTP 401, что и у неверного
+  пароля. После регистрации форма предлагает повторить вход вручную.
+- У шлюза Yandex один новый точный POST `/auth/password/login`. Он вызывает
+  существующий тег `browser-login`; GET `/auth/session` возвращает ID и одну
+  роль. Существующий POST `/api/dexie-cloud/tokens` подписывает тот же
+  публичный ключ устройства и получает субъект `tg:<user_id>` из проверенной
+  cookie. Используется обычная Dexie Cloud база аккаунта и её локальная
+  копия в `mezfit-cloud:<user_id>`. Выход в Настройках закрывает приложение
+  аккаунта и возвращает к форме входа. Данные остаются в IndexedDB.
+- Для клиента или тренера доступны личный профиль и аватар, календарь,
+  личные тренировки, каталог и личные упражнения без загрузки изображений.
+  Разделы программ и текстовых обсуждений используют существующие настройки
+  публикации Dexie Cloud. Приглашения, тестовый сброс связи, Telegram-напоминания,
+  загрузка изображений в упражнения и отправка вложений в обсуждениях требуют
+  Telegram. Авторизация через Telegram в браузере сохраняет прежний экран
+  подтверждённого входа.
+
+### Публикация, включение и откат
+
+1. При подготовительной публикации оставьте переменную репозитория
+   `MEZFIT_PASSWORD_AUTH_ENABLED` пустой или равной `false`. После merge
+   проверьте [Deploy Mezfit](https://github.com/buropotok/mezfit/actions/workflows/deploy.yml)
+   и [Deploy Mezfit account replica](https://github.com/buropotok/mezfit/actions/workflows/deploy-mezfit-account-replica.yml).
+   Первый публикует Worker, второй обновляет версии Browser Auth и точный
+   маршрут. В обоих контурах обработчики закрыты с HTTP 404.
+2. По отдельному решению владельца установите GitHub Actions variable
+   `MEZFIT_PASSWORD_AUTH_ENABLED=true`. Запустите **Deploy Mezfit** на
+   `main` с `telegram_invites=unchanged`. Для Yandex новая версия с этой
+   переменной публикуется штатным **Deploy Mezfit account replica** при следующем
+   push в `main`, который затрагивает пути этого workflow, например
+   `tools/yandex-infrastructure/browser-auth/index.js`. Этот workflow
+   обновляет обслуживающие теги `browser-login` и `browser-dexie-tokens`.
+   После обоих деплоев опубликуйте SPA через
+   [Publish MezFit SPA to Yandex](https://github.com/buropotok/mezfit/actions/workflows/publish-yandex-spa.yml)
+   с веткой `main` и текущим параметром `confirm=PUBLISH_MEZFIT_WEB`.
+3. В обычном браузере зарегистрируйте тестовый аккаунт. После доставки снимка
+   войдите, проверьте соответствующий экран, сохраните личное изменение и
+   дождитесь синхронизации. Выйдите через Настройки и войдите с тем же логином.
+   Проверьте наличие изменения, затем повторите для другой роли и проверьте
+   изоляцию. Для проверок в браузере используйте сеть целевого устройства
+   и проверьте отдельно доступность Cloudflare Worker и Dexie Cloud.
+4. Для отката поставьте `MEZFIT_PASSWORD_AUTH_ENABLED=false` и повторите
+   соответствующие публикации Worker и Browser Auth. Маршрут можно оставить
+   подключённым. Он вернёт 404, а v3 cookie перестанет давать сессию и токены.
+   Проверка не удаляет сохранённые учётные записи и данные.

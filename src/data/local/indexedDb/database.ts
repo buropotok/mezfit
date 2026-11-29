@@ -56,11 +56,11 @@ export const LOCAL_DATABASE_STORES_V1 = {
   syncRemoteState: '&id',
 } as const;
 
-export function localDatabaseName(telegramUserId: string): string {
-  if (!/^[1-9]\d*$/.test(telegramUserId)) {
+export function localDatabaseName(userId: string): string {
+  if (!/^[1-9]\d*$/.test(userId)) {
     throw new Error('INVALID_LOCAL_DATABASE_USER_ID');
   }
-  return `${DATABASE_PREFIX}:${telegramUserId}`;
+  return `${DATABASE_PREFIX}:${userId}`;
 }
 
 /**
@@ -91,13 +91,13 @@ export class MezfitLocalDatabase extends Dexie {
   syncScopes!: Table<LocalSyncScopeRow, string>;
   syncRemoteState!: Table<LocalSyncRemoteStateRow, 'default'>;
 
-  constructor(telegramUserId: string) {
-    super(localDatabaseName(telegramUserId));
+  constructor(userId: string) {
+    super(localDatabaseName(userId));
 
     this.version(LOCAL_DATABASE_VERSION).stores(LOCAL_DATABASE_STORES_V1);
   }
 }
 
-export function createLocalDatabase(telegramUserId: string): MezfitLocalDatabase {
-  return new MezfitLocalDatabase(telegramUserId);
+export function createLocalDatabase(userId: string): MezfitLocalDatabase {
+  return new MezfitLocalDatabase(userId);
 }

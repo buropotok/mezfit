@@ -1,6 +1,6 @@
 import type { DexieCloudOptions } from 'dexie-cloud-addon';
 import type { VideoRecordingDiagnostic } from '../shared/video-recording-diagnostic';
-import { parseBrowserSession, type BrowserIdentity } from './auth/browserSession';
+import { isPasswordUserId, parseBrowserSession, type BrowserIdentity, type BrowserSession, type PasswordBrowserIdentity } from './auth/browserSession';
 import { compressTelegramAvatar } from './media/telegram-avatar-compress';
 import { localizeBundledExerciseName } from './exerciseLocalization';
 import type { SetEntryFactDraft } from './workout/setEntryTypes';
@@ -460,7 +460,7 @@ async function browserAuthRequest(action: 'session' | 'logout', signal?: AbortSi
   return response;
 }
 
-export async function getBrowserSession(signal?: AbortSignal): Promise<BrowserIdentity | null> {
+export async function getBrowserSession(signal?: AbortSignal): Promise<BrowserSession | null> {
   const response = await browserAuthRequest('session', signal);
   if (response.status === 401) return null;
 
@@ -478,6 +478,38 @@ export async function logoutBrowserSession(): Promise<void> {
   if (!isRecord(value) || value.authenticated !== false) {
     throw new ApiError(502, 'Некорректное подтверждение выхода', 'INVALID_API_RESPONSE');
   }
+}
+
+interface PasswordCredentials {
+  login: string;
+  password: string;
+}
+
+export async function registerBrowserAccount(
+  input: PasswordCredentials & { role: Role }, signal: AbortSignal,
+): Promise<void> {
+  const response = await fetch('https://mezfit.buropotok.workers.dev/api/auth/password/register', {
+    method: 'POST', credentials: 'omit', cache: 'no-store', redirect: 'error', signal,
+    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
+  });
+  if (response.status !== 201) throw new ApiError(response.status, 'Не удалось зарегистрироваться');
+  const value: unknown = await response.json().catch(() => null);
+  if (!isRecord(value) || !isPasswordUserId(value.userId)) {
+    throw new ApiError(502, 'Некорректное подтверждение регистрации', 'INVALID_API_RESPONSE');
+  }
+}
+
+export async function loginBrowserAccount(
+  input: PasswordCredentials, signal: AbortSignal,
+): Promise<PasswordBrowserIdentity> {
+  const response = await fetch('/auth/password/login', {
+    method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal,
+    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
+  });
+  if (!response.ok) throw new ApiError(response.status, 'Не удалось войти');
+  const identity = await getBrowserSession(signal);
+  if (!identity || identity.telegramUserId !== null) throw new ApiError(502, 'Браузер не сохранил сессию Mezfit');
+  return identity;
 }
 
 export interface BrowserLoginChallenge {
@@ -530,7 +562,7 @@ export async function completeBrowserLogin(idToken: string, signal: AbortSignal)
     throw new ApiError(502, 'Некорректное подтверждение входа', 'INVALID_API_RESPONSE');
   }
   const identity = await getBrowserSession(signal);
-  if (!identity) throw new ApiError(401, 'Браузер не сохранил сессию Mezfit');
+  if (!identity || identity.telegramUserId === null) throw new ApiError(401, 'Браузер не сохранил сессию Mezfit');
   return identity;
 }
 
@@ -639,12 +671,8 @@ function isCloudTokenResponse(value: unknown): value is CloudTokenResponse {
     && ['demo', 'eval', 'prod', 'client'].includes(String(value.userType));
 }
 
-export async function checkBrowserDexieCloudToken(
-  publicKey: string,
-  telegramUserId: string,
-  signal: AbortSignal,
-): Promise<{ status: number; subjectMatches: boolean | null }> {
-  const response = await fetch('/api/dexie-cloud/tokens', {
+function requestBrowserDexieToken(publicKey: string, signal?: AbortSignal): Promise<Response> {
+  return fetch('/api/dexie-cloud/tokens', {
     method: 'POST',
     credentials: 'same-origin',
     cache: 'no-store',
@@ -653,6 +681,29 @@ export async function checkBrowserDexieCloudToken(
     body: JSON.stringify({ public_key: publicKey }),
     signal,
   });
+}
+
+export async function getBrowserDexieCloudTokens(
+  userId: string,
+  params: Parameters<CloudFetchTokens>[0],
+): Promise<CloudTokenResponse> {
+  const { public_key: publicKey } = params;
+  if (!publicKey) throw new ApiError(400, 'Не найден публичный ключ устройства Dexie Cloud');
+  const response = await requestBrowserDexieToken(publicKey);
+  if (!response.ok) throw new ApiError(response.status, 'Не удалось подключить Dexie Cloud');
+  const token: unknown = await response.json().catch(() => null);
+  if (!isCloudTokenResponse(token) || token.claims.sub !== `tg:${userId}`) {
+    throw new ApiError(502, 'Некорректный ответ авторизации Dexie Cloud', 'INVALID_API_RESPONSE');
+  }
+  return token;
+}
+
+export async function checkBrowserDexieCloudToken(
+  publicKey: string,
+  telegramUserId: string,
+  signal: AbortSignal,
+): Promise<{ status: number; subjectMatches: boolean | null }> {
+  const response = await requestBrowserDexieToken(publicKey, signal);
   if (response.status !== 200) return { status: response.status, subjectMatches: null };
 
   const value: unknown = await response.json().catch(() => null);

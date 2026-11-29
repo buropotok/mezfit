@@ -1,3 +1,4 @@
+import { useCloudConnections } from '../data/cloud/CloudConnectionsProvider';
 import { Fragment, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ChangeEvent, type CSSProperties, type ReactNode } from 'react';
 import { Button, Messages, MessagesTitle, Toast } from 'konsta/react';
 import { sameDiscussionVideoPosition, type DiscussionVideoPosition, type MessageAttachment } from '../data/cloud/discussion-contracts';
@@ -140,15 +141,17 @@ function OpenDiscussion({ repository, threadId, anchor, focusMessageId, onClose,
   const state = useSyncExternalStore(session.subscribe, session.snapshot, session.snapshot);
   const readOnly = Boolean(state.deletion);
   const draft = useDiscussionDraft(repository, threadId);
-  const media = useDiscussionMedia(repository, draft, !readOnly);
+  const browserSession = useCloudConnections()?.browserSession;
+  const supportsMedia = !browserSession && repository.supportsMedia;
+  const media = useDiscussionMedia(repository, draft, !readOnly && !browserSession);
   const sendRecordedVideo = useEffectEvent((file: File) => {
     void media.choose(file, { sendToThread: threadId });
   });
   useEffect(() => {
-    if (!repository.supportsMedia || !draft.ready || !state.title || state.error || contextUnavailable || readOnly) return;
+    if (!supportsMedia || !draft.ready || !state.title || state.error || contextUnavailable || readOnly) return;
     const file = takeRecordedVideo?.();
     if (file) sendRecordedVideo(file);
-  }, [takeRecordedVideo, repository.supportsMedia, draft.ready, state.title, state.error, contextUnavailable, readOnly]);
+  }, [takeRecordedVideo, supportsMedia, draft.ready, state.title, state.error, contextUnavailable, readOnly]);
   const voice = useDiscussionVoice(media.chooseVoice, () => discardVoice());
   const videoNote = useDiscussionVideoNote(media.sendVideoNote, () => discardVoice());
   const showWebViewUpdate = shouldShowWebViewUpdate(videoNote.unsupportedFormat);
@@ -257,7 +260,7 @@ function OpenDiscussion({ repository, threadId, anchor, focusMessageId, onClose,
   const [busy, setBusy] = useState(false);
   const [mediaMode, setMediaMode] = useState<'microphone' | 'camera'>('microphone');
   const canCompose = !readOnly && !cameraOpen && !busy && !mediaBusy && !outgoing && draft.ready && Boolean(state.title) && !state.error;
-  const actionMode = lockedRecording || editId !== null || mediaPresent || Boolean(text.trim()) ? 'send' : mediaMode;
+  const actionMode = lockedRecording || editId !== null || mediaPresent || browserSession || Boolean(text.trim()) ? 'send' : mediaMode;
   const [syncState, setSyncState] = useState<DiscussionSyncState | null>(null);
   const [receipts, setReceipts] = useState<DiscussionReceiptSnapshot>({ confirmedIds: [], recipientReadThrough: [] });
   const [receiptError, setReceiptError] = useState(false);
@@ -709,7 +712,7 @@ function OpenDiscussion({ repository, threadId, anchor, focusMessageId, onClose,
     event.currentTarget.value = '';
     if (canAttach && !session.snapshot().deletion && !pending.current) void media.choosePhotos(files);
   };
-  const annotate = canAttach && repository.supportsMedia && viewing && !localVideoUrl && !annotation
+  const annotate = canAttach && supportsMedia && viewing && !localVideoUrl && !annotation
     ? (image: HTMLCanvasElement, seconds?: number) => {
       if (session.snapshot().deletion || annotationSession.current) return;
       const next = { image, seconds };
@@ -996,11 +999,12 @@ function OpenDiscussion({ repository, threadId, anchor, focusMessageId, onClose,
       style={{ bottom: videoNoteBottom }}>
       <DiscussionVideoNoteCapture stream={videoNote.stream} progress={videoNote.progress} />
     </div>}
-    {repository.supportsMedia && <>
+    {supportsMedia && <>
       <input type="file" hidden ref={gallery} accept={DISCUSSION_MEDIA_ACCEPT} onChange={pickAttachment} />
       <input type="file" hidden multiple ref={photoPicker} accept={DISCUSSION_MEDIA_ACCEPT.split(',').filter(type => type.startsWith('image/')).join(',')}
         onChange={pickPhotos} />
     </>}
+    {browserSession && <Text variant="caption" tone="muted">Вложения доступны через Telegram.</Text>}
     <div className="discussion-composer" ref={composer} inert={Boolean(viewer || annotation) || cameraOpen || mediaFullscreen} data-previewing={previewing || undefined}>
       <GlassSurface ref={addSurface} className="discussion-composer__button discussion-composer__button--add" {...material}
         shape="capsule" wrapContent={false} style={{ visibility: !voiceComposer && attachmentsPresented ? 'hidden' : undefined }}>
@@ -1009,7 +1013,7 @@ function OpenDiscussion({ repository, threadId, anchor, focusMessageId, onClose,
             disabled={!canCompose || discardingVoice} onPointerDown={event => event.preventDefault()} onClick={discardVoice}>
             {!discardingVoice && <DiscussionVoiceTrash deleting={false} onComplete={() => {}} />}
           </IconButton>
-          : !repository.supportsMedia
+          : !supportsMedia
           ? <IconButton icon="paperclip" label="Добавить вложение (пока недоступно)" disabled />
           : <LiquidPopover isOpen={attachmentsOpen} onOpenChange={setAttachmentsOpen} triggerRef={addSurface}
             onPresentationChange={setAttachmentsPresented} layout="menu" label="Вложения" items={attachmentItems} {...material}
@@ -1051,8 +1055,8 @@ function OpenDiscussion({ repository, threadId, anchor, focusMessageId, onClose,
         <IconButton label={actionMode === 'send'
           ? (editId ? 'Сохранить' : 'Отправить')
           : actionMode === 'microphone' ? 'Переключить на кружок' : 'Переключить на голосовое'}
-          aria-description={repository.supportsMedia && actionMode === 'microphone' ? 'Удерживайте для записи голосового'
-            : repository.supportsMedia && actionMode === 'camera' ? 'Удерживайте для записи видеокружка' : undefined}
+          aria-description={supportsMedia && actionMode === 'microphone' ? 'Удерживайте для записи голосового'
+            : supportsMedia && actionMode === 'camera' ? 'Удерживайте для записи видеокружка' : undefined}
           className={actionMode === 'microphone' || actionMode === 'camera' ? 'discussion-composer__microphone' : undefined}
           disabled={!canCompose || attachmentsOpen || discardingVoice || voice.status === 'processing' || videoNote.status === 'processing'
             || (actionMode === 'send' && !lockedRecording && !photosSelected && (mediaPresent ? !media.selection : !text.trim()))}
@@ -1060,14 +1064,14 @@ function OpenDiscussion({ repository, threadId, anchor, focusMessageId, onClose,
             // The chat material owns the continuous scale; suppress the primitive's second press animation.
             event.preventDefault();
             const surface = actionSurface.current;
-            if (((actionMode === 'send' && !lockedRecording) || !repository.supportsMedia)
+            if (((actionMode === 'send' && !lockedRecording) || !supportsMedia)
               && typeof surface?.animate === 'function') startPressScale(surface, 1.5);
-            voice.onPointerDown(event, actionMode === 'microphone' && !circleInProgress && !mediaPresent && Boolean(repository.supportsMedia));
-            videoNote.onPointerDown(event, actionMode === 'camera' && !voiceInProgress && !mediaPresent && Boolean(repository.supportsMedia));
+            voice.onPointerDown(event, actionMode === 'microphone' && !circleInProgress && !mediaPresent && Boolean(supportsMedia));
+            videoNote.onPointerDown(event, actionMode === 'camera' && !voiceInProgress && !mediaPresent && Boolean(supportsMedia));
           }}
           onTouchStart={event => {
-            voice.onTouchStart(event, actionMode === 'microphone' && !circleInProgress && !mediaPresent && Boolean(repository.supportsMedia));
-            videoNote.onTouchStart(event, actionMode === 'camera' && !voiceInProgress && !mediaPresent && Boolean(repository.supportsMedia));
+            voice.onTouchStart(event, actionMode === 'microphone' && !circleInProgress && !mediaPresent && Boolean(supportsMedia));
+            videoNote.onTouchStart(event, actionMode === 'camera' && !voiceInProgress && !mediaPresent && Boolean(supportsMedia));
           }}
           onPointerMove={event => { voice.onPointerMove(event); videoNote.onPointerMove(event); }}
           onPointerUp={event => { voice.onPointerUp(event); videoNote.onPointerUp(event); }}

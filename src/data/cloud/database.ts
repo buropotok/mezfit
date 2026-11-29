@@ -8,7 +8,7 @@ import dexieCloud from 'dexie-cloud-addon';
 import cloudConfig from '../../../dexie-cloud.json';
 import type { ResistanceBandCode, SetLabel } from '../../workout/setEntryTypes';
 import type { LocalWorkoutOccurrenceDraft } from './workout-occurrence-plan';
-import { getDexieCloudTokens } from '../../api';
+import { getBrowserDexieCloudTokens, getDexieCloudTokens } from '../../api';
 import type { PublicExerciseRow, PublicExerciseCatalogueRow, PublicTaxonomyRow } from '../exercises/publicExerciseTypes';
 import type { PublicCategoryArtworkRow } from '../exercises/publicCategoryArtwork';
 import type { CoachExerciseOverrideRow, CoachExerciseDefinitionRow, CoachExerciseFavouriteRow } from '../exercises/coachExerciseTypes';
@@ -260,11 +260,11 @@ export function sessionSetFactId(sessionSetId: string): string {
   return `fact:${sessionSetId}`;
 }
 
-export function cloudDatabaseName(telegramUserId: string): string {
-  if (!/^[1-9]\d*$/.test(telegramUserId)) {
+export function cloudDatabaseName(userId: string): string {
+  if (!/^[1-9]\d*$/.test(userId)) {
     throw new Error('INVALID_LOCAL_DATABASE_USER_ID');
   }
-  return `mezfit-cloud:${telegramUserId}`;
+  return `mezfit-cloud:${userId}`;
 }
 
 export class MezfitCloudDatabase extends Dexie {
@@ -304,8 +304,8 @@ export class MezfitCloudDatabase extends Dexie {
   coachExerciseDefinitions!: Table<CoachExerciseDefinitionRow, string>;
   coachExerciseFavourites!: Table<CoachExerciseFavouriteRow, string>;
 
-  constructor(telegramUserId: string, initData: string, options: { discussions?: boolean } = { discussions: CLOUD_DISCUSSIONS_ENABLED }) {
-    super(cloudDatabaseName(telegramUserId), { addons: [dexieCloud] });
+  constructor(userId: string, auth: string | { source: 'browser' }, options: { discussions?: boolean } = { discussions: CLOUD_DISCUSSIONS_ENABLED }) {
+    super(cloudDatabaseName(userId), { addons: [dexieCloud] });
     this.version(1).stores(CLOUD_DATABASE_STORES_V1);
     this.version(2).stores(CLOUD_DATABASE_STORES_V2);
     this.version(3).stores(CLOUD_DATABASE_STORES_V3);
@@ -338,14 +338,15 @@ export class MezfitCloudDatabase extends Dexie {
       blobMode: 'eager',
       // Old Base 2 GIFs remain readable locally. New media is delivered by the two object stores.
       unsyncedTables: ['localProgramSync', 'localWorkoutOccurrenceDrafts', 'localWorkoutSync', 'publicFitnessProgramerGifs'],
-      // Disable the email OTP UI: the Worker verifies Telegram initData.
-      fetchTokens: (params) => getDexieCloudTokens(initData, params),
+      // Mezfit owns authentication for both Mini App and browser sessions.
+      fetchTokens: (params) => typeof auth === 'string'
+        ? getDexieCloudTokens(auth, params) : getBrowserDexieCloudTokens(userId, params),
     });
   }
 }
 
 /** No singleton: the app lifecycle must own and close the instance on logout/account switch. */
-export function createCloudDatabase(telegramUserId: string, initData: string, options: { discussions?: boolean } = { discussions: CLOUD_DISCUSSIONS_ENABLED }): MezfitCloudDatabase {
-  if (!initData) throw new Error('TELEGRAM_AUTH_REQUIRED');
-  return new MezfitCloudDatabase(telegramUserId, initData, options);
+export function createCloudDatabase(userId: string, auth: string | { source: 'browser' }, options: { discussions?: boolean } = { discussions: CLOUD_DISCUSSIONS_ENABLED }): MezfitCloudDatabase {
+  if (!auth) throw new Error('TELEGRAM_AUTH_REQUIRED');
+  return new MezfitCloudDatabase(userId, auth, options);
 }

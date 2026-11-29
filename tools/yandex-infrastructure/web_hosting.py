@@ -145,6 +145,7 @@ def gateway_spec(bucket):
 
 LOGIN_URL_PATH = "/auth/telegram-login"
 LOGIN_URL_TAG = "browser-login-url"
+PASSWORD_LOGIN_PATH = "/auth/password/login"
 DEXIE_TOKEN_PATH = "/api/dexie-cloud/tokens"
 DEXIE_TOKEN_TAG = "browser-dexie-tokens"
 ACCOUNT_REPLICA_PATH = "/api/internal/account-replication"
@@ -178,6 +179,16 @@ def browser_login_url_fallback():
         "http_headers": {"location": "/", "cache-control": "no-store", "referrer-policy": "no-referrer"},
         "content": {"*": "{}"},
     }} for method in ("get", "post")}
+
+
+def browser_password_login_route(function_id, service_account_id):
+    if not resource_id(function_id) or not resource_id(service_account_id):
+        raise WebHostingError("Missing approved Browser Auth function or service account.")
+    return {"post": {"x-yc-apigateway-integration": {
+        "type": "cloud_functions", "function_id": function_id,
+        "service_account_id": service_account_id,
+        "tag": "browser-login", "payload_format_version": "1.0",
+    }}}
 
 
 def browser_auth_gateway_spec(bucket, function_id, service_account_id, *, popup=False, dexie_tokens=False):
@@ -374,6 +385,8 @@ def checked_gateway_spec(gateway, folder_id, bucket, api, *, reject_account_repl
         popup = isinstance(start_path, dict) and "post" in start_path
         expected_spec = browser_auth_gateway_spec(
             bucket, known["id"], approved_sa, popup=popup, dexie_tokens=DEXIE_TOKEN_PATH in paths)
+        if PASSWORD_LOGIN_PATH in paths:
+            expected_spec["paths"][PASSWORD_LOGIN_PATH] = browser_password_login_route(known["id"], approved_sa)
         if LOGIN_URL_PATH in paths:
             if reject_login_url:
                 raise WebHostingError("LoginUrl route is managed separately; refusing to replace the Gateway spec.")

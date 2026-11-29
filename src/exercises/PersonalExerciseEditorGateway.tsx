@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCloudConnections } from '../data/cloud/CloudConnectionsProvider';
 import { uploadPersonalExerciseMedia } from '../api';
 import type { CoachExerciseCatalogueRepository } from '../data/exercises/coachExerciseCatalogue';
 import { blankPersonalExercise } from '../data/exercises/blankPersonalExercise';
@@ -56,6 +57,7 @@ function EditPersonalExercise({
   const [draft, setDraft] = useState<CatalogueExerciseRow>(initial);
   const [upload, setUpload] = useState<File | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
+  const uploadsAvailable = !useCloudConnections()?.browserSession;
   const fileInput = useRef<HTMLInputElement>(null);
   const inFlight = useRef(false);
   const saveController = useRef(new AbortController());
@@ -135,6 +137,7 @@ function EditPersonalExercise({
         }
       }
       if (upload) {
+        if (!uploadsAvailable) throw new Error('Загрузка изображения доступна через Telegram.');
         const previous = stagedImage.current;
         const url = previous?.file === upload ? previous.url
           : await uploadPersonalExerciseMedia(
@@ -179,7 +182,7 @@ function EditPersonalExercise({
     anatomy: ReactNode; actions: ReactNode;
   } = {
     actions: <>
-      <input ref={fileInput} type="file" accept="image/png,image/jpeg,image/webp,image/gif"
+      {uploadsAvailable && <><input ref={fileInput} type="file" accept="image/png,image/jpeg,image/webp,image/gif"
         className="mezfit-personal-exercise-file-input" aria-label="Выбрать изображение"
         disabled={busy} onChange={event => {
           const file = event.currentTarget.files?.[0];
@@ -193,7 +196,8 @@ function EditPersonalExercise({
         }} />
       <Button variant="secondary" disabled={busy} onClick={() => fileInput.current?.click()}>
         Загрузить изображение
-      </Button>
+      </Button></>}
+      {!uploadsAvailable && <Text variant="footnote" tone="muted">Загрузка изображения доступна через Telegram.</Text>}
       <Button disabled={busy || !draft.name_ru.trim()} onClick={() => { void save(); }}>
         {busy ? 'Сохраняем…' : 'Сохранить'}
       </Button>

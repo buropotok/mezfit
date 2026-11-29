@@ -59,6 +59,7 @@ function ClientDirectory({
   onAdd,
   busy = false,
   presentation = 'selection',
+  browserSession = false,
 }: {
   clients: CloudContact[] | null;
   error?: string;
@@ -67,6 +68,7 @@ function ClientDirectory({
   onAdd?: () => void;
   busy?: boolean;
   presentation?: 'selection' | 'contacts';
+  browserSession?: boolean;
 }) {
   const floatingAction = useMemo(() => onAdd ? {
     label: 'Добавить клиента',
@@ -86,7 +88,10 @@ function ClientDirectory({
             {onRetry ? <Button onClick={onRetry}>Повторить</Button> : null}
           </div>
         ) : clients === null ? <p className="directory-message">Загружаем клиентов…</p> : clients.length === 0 ? (
-          <div className="empty-state directory-empty"><strong>Пока нет клиентов</strong><p>Создайте персональную ссылку и отправьте её клиенту в Telegram.</p></div>
+          <div className="empty-state directory-empty">
+            <Text variant="headline">Пока нет клиентов</Text>
+            <Text>{browserSession ? 'Приглашения доступны через Telegram.' : 'Создайте персональную ссылку и отправьте её клиенту в Telegram.'}</Text>
+          </div>
         ) : presentation === 'contacts' ? (
           <CloudContactsList contacts={clients} onSelect={onSelect} />
         ) : (
@@ -175,6 +180,7 @@ export function CoachShell({ initData, actor, destination, requestedAvatarClient
   }, [cloudConnections]);
 
   const createInvite = useCallback(async () => {
+    if (!initData) return;
     setBusy(true);
     setInviteError('');
     try {
@@ -189,7 +195,7 @@ export function CoachShell({ initData, actor, destination, requestedAvatarClient
 
   const confirmTestReset = useCallback(async () => {
     const target = resetTarget;
-    if (!target || resetInFlight.current) return;
+    if (!initData || !target || resetInFlight.current) return;
     resetInFlight.current = true;
     setResetBusy(true);
     setResetError('');
@@ -367,7 +373,7 @@ export function CoachShell({ initData, actor, destination, requestedAvatarClient
         exercisesContent={clientTab === 'exercises' ? <ClientPerformedExercisesPage
           key={`${cloudConnections?.actorUserId}:${selectedClient.relationshipId}`} client={selectedClient}
           onDetailNavigationChange={setClientExerciseNavigation} /> : null} />
-      {destination === 'clients' && clientTab === 'basics' ? <div className="stack">
+      {!cloudConnections?.browserSession && destination === 'clients' && clientTab === 'basics' ? <div className="stack">
         <Button variant="secondary" disabled={resetBusy} onClick={() => {
           setResetError('');
           setResetTarget(selectedClient);
@@ -426,6 +432,10 @@ export function CoachShell({ initData, actor, destination, requestedAvatarClient
           onRetrySync={cloudConnections?.retrySync ?? (async () => {})}
           onOpen={setSelectedCloudProgram} />
       );
+    }
+
+    if (cloudConnections?.browserSession) {
+      return <Text variant="body">Программы пока недоступны в браузере.</Text>;
     }
 
     if (selectedProgram) {
@@ -539,7 +549,8 @@ export function CoachShell({ initData, actor, destination, requestedAvatarClient
           setClientSelectedProgram(null);
           setClientProgramDetailNavigation(null);
         }}
-        onAdd={createInvite}
+        onAdd={cloudConnections?.browserSession ? undefined : createInvite}
+        browserSession={cloudConnections?.browserSession}
         busy={busy}
         presentation="contacts"
       />

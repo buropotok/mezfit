@@ -16,9 +16,9 @@ export class AssignedProgramsRepository {
   private readonly db;
   readonly actorUserId: string;
 
-  constructor(telegramUserId: string, initData: string, private readonly sharedDb?: MezfitCloudDatabase) {
-    this.actorUserId = `tg:${telegramUserId}`;
-    this.db = sharedDb ?? createCloudDatabase(telegramUserId, initData);
+  constructor(userId: string, initData: string, private readonly sharedDb?: MezfitCloudDatabase) {
+    this.actorUserId = `tg:${userId}`;
+    this.db = sharedDb ?? createCloudDatabase(userId, initData);
   }
 
   observe(
