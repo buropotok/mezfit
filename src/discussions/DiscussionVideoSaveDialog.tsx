@@ -71,7 +71,7 @@ export function DiscussionAttachmentSaveDialog({ target, onClose, onStatus }: {
   const [nativeDeclined, setNativeDeclined] = useState(false);
   const active = useRef(false);
   const videoAttachment = mediaType === 'video' || mediaType === 'video-note';
-  const telegramFirst = 'url' in target && videoAttachment && !nativeDeclined && canRequestTelegramFileDownload();
+  const telegramFirst = 'url' in target && !target.cache.browserSession && videoAttachment && !nativeDeclined && canRequestTelegramFileDownload();
 
   useEffect(() => {
     active.current = true;
@@ -97,7 +97,7 @@ export function DiscussionAttachmentSaveDialog({ target, onClose, onStatus }: {
           if (current) setLoading(false);
         }
       })().catch(() => {
-        if (current) setError(`Не удалось подготовить ${label.toLowerCase()}. Попробуйте скачать файл через Telegram.`);
+        if (current) setError(`Не удалось подготовить ${label.toLowerCase()}. ${entry.browserSession ? 'Повторите скачивание.' : 'Попробуйте скачать файл через Telegram.'}`);
       });
     }
     return () => { current = false; active.current = false; };
