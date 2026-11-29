@@ -44,6 +44,9 @@ import { requestLocalDataReset } from '../data/local/resetLocalData';
 import { estimateLocalDataBytes } from '../data/local/resetLocalDataSizes';
 import { useCloudConnections } from '../data/cloud/CloudConnectionsProvider';
 import { SyncHistoryPanel } from '../diagnostics/SyncHistoryPanel';
+import { BrowserDexieDiagnostic } from '../diagnostics/BrowserDexieDiagnostic';
+import { cloudSyncErrorCode } from '../diagnostics/cloudSyncErrorCode';
+import { syncStatusLabel } from '../data/cloud/sync-status';
 import { ResistanceBandsSettings } from './ResistanceBandsSettings';
 import { WorkoutReminderSettings } from './WorkoutReminderSettings';
 import { VideoNoteModule } from './VideoNoteModule';
@@ -303,6 +306,7 @@ export function SettingsPage({
   const [screenDiagnosticsOpen, setScreenDiagnosticsOpen] = useState(initialScreenDiagnosticsOpen);
   const [modulesOpen, setModulesOpen] = useState(false);
   const [syncHistoryOpen, setSyncHistoryOpen] = useState(false);
+  const [browserDexieOpen, setBrowserDexieOpen] = useState(false);
   const [dataResetOpen, setDataResetOpen] = useState(false);
   const [resistanceBandsOpen, setResistanceBandsOpen] = useState(false);
   const [glassSettingsOpen, setGlassSettingsOpen] = useState(false);
@@ -335,6 +339,7 @@ export function SettingsPage({
   };
   const closeScreenDiagnostics = useCallback(() => setScreenDiagnosticsOpen(false), []);
   const closeSyncHistory = useCallback(() => setSyncHistoryOpen(false), []);
+  const closeBrowserDexie = useCallback(() => setBrowserDexieOpen(false), []);
   const closeDataReset = useCallback(() => setDataResetOpen(false), []);
   const closeResistanceBands = useCallback(() => setResistanceBandsOpen(false), []);
   useEffect(() => {
@@ -361,6 +366,10 @@ export function SettingsPage({
   useEffect(() => {
     if (resistanceBandsOpen) {
       onNavigationContextChange({ title: 'Фитнес-ленты', scrollKey: 'settings:resistance-bands', onBack: closeResistanceBands });
+      return () => onNavigationContextChange(null);
+    }
+    if (browserDexieOpen) {
+      onNavigationContextChange({ title: 'Диагностика Dexie Cloud', scrollKey: 'settings:browser-dexie', onBack: closeBrowserDexie });
       return () => onNavigationContextChange(null);
     }
     if (syncHistoryOpen) {
@@ -398,9 +407,9 @@ export function SettingsPage({
 
     onNavigationContextChange(null);
     return undefined;
-  }, [backgroundSettingsOpen, closeBackgroundSettings, closeDataReset, closeGlassSettings, closeModules, closeResistanceBands, closeScreenDiagnostics, closeSyncHistory, closeTypographySettings, dataResetOpen, glassSettingsOpen, modulesOpen, onNavigationContextChange, resistanceBandsOpen, screenDiagnosticsOpen, syncHistoryOpen, typographySettingsOpen]);
+  }, [backgroundSettingsOpen, browserDexieOpen, closeBackgroundSettings, closeBrowserDexie, closeDataReset, closeGlassSettings, closeModules, closeResistanceBands, closeScreenDiagnostics, closeSyncHistory, closeTypographySettings, dataResetOpen, glassSettingsOpen, modulesOpen, onNavigationContextChange, resistanceBandsOpen, screenDiagnosticsOpen, syncHistoryOpen, typographySettingsOpen]);
 
-  if (!modulesOpen && !glassSettingsOpen && !typographySettingsOpen && !backgroundSettingsOpen && !screenDiagnosticsOpen && !syncHistoryOpen && !resistanceBandsOpen && !dataResetOpen) {
+  if (!modulesOpen && !glassSettingsOpen && !typographySettingsOpen && !backgroundSettingsOpen && !screenDiagnosticsOpen && !browserDexieOpen && !syncHistoryOpen && !resistanceBandsOpen && !dataResetOpen) {
     return (
       <section className="settings-page" aria-label="Настройки">
         <GlassSurface component="section" wrapContent={false} preset="modalTuned" optics={false} blur={effectiveGlassBlur} shape={{ radius: 16 }} className="settings-page__diagnostics-entry">
@@ -410,6 +419,16 @@ export function SettingsPage({
             <Button onClick={() => setScreenDiagnosticsOpen(true)}>Открыть диагностику</Button>
           </span>
         </GlassSurface>
+
+        {browserLogout && cloud?.browserSession && (
+          <GlassSurface component="section" wrapContent={false} preset="modalTuned" optics={false} blur={effectiveGlassBlur} shape={{ radius: 16 }} className="settings-page__diagnostics-entry">
+            <Text variant="title">Диагностика Dexie Cloud</Text>
+            <Text variant="footnote" tone="muted">Выдача токена браузерной сессии и состояние синхронизации.</Text>
+            <span className="settings-page__action">
+              <Button onClick={() => setBrowserDexieOpen(true)}>Проверить подключение Dexie</Button>
+            </span>
+          </GlassSurface>
+        )}
 
         {browserLogout ? (
           <GlassSurface component="section" wrapContent={false} preset="modalTuned" optics={false} blur={effectiveGlassBlur} shape={{ radius: 16 }} className="settings-page__section">
@@ -474,6 +493,21 @@ export function SettingsPage({
   if (syncHistoryOpen) return <SyncHistoryPanel glassBlur={effectiveGlassBlur} />;
 
   const accountUserId = cloud?.actorUserId.startsWith('tg:') ? cloud.actorUserId.slice(3) : null;
+  if (browserDexieOpen) return (
+    <section className="settings-page" aria-label="Диагностика Dexie Cloud">
+      <GlassSurface component="section" wrapContent={false} preset="modalTuned" optics={false} blur={effectiveGlassBlur} shape={{ radius: 16 }} className="settings-page__section">
+        <Text variant="title">Авторизация и синхронизация</Text>
+        {browserLogout && cloud?.browserSession ? (
+          <>
+            <Text variant="body">Синхронизация: {syncStatusLabel(cloud.syncStatus)}</Text>
+            {cloud.syncStatus === 'error' && <Text variant="body">Код ошибки: {cloudSyncErrorCode(cloud.syncError)}</Text>}
+            <Text variant="footnote" tone="muted">Проверка токена выполняется отдельно от текущей синхронизации. Успешная выдача токена не подтверждает доставку записей.</Text>
+            <BrowserDexieDiagnostic key={cloud.actorUserId} identity={{ expectedSubject: cloud.actorUserId }} disabled={browserLogout.state === 'pending'} />
+          </>
+        ) : <Text variant="body">Браузерная сессия недоступна.</Text>}
+      </GlassSurface>
+    </section>
+  );
   if (dataResetOpen) return <ResetLocalDataSettings glassBlur={effectiveGlassBlur}
     estimateAccountBytes={estimateAccountBytes}
     telegramUserId={accountUserId}

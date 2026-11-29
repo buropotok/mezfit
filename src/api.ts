@@ -698,18 +698,23 @@ export async function getBrowserDexieCloudTokens(
   return token;
 }
 
+export type BrowserDexieTokenIdentity = string | { expectedSubject: string };
+
 export async function checkBrowserDexieCloudToken(
   publicKey: string,
-  telegramUserId: string,
+  identity: BrowserDexieTokenIdentity,
   signal: AbortSignal,
 ): Promise<{ status: number; subjectMatches: boolean | null }> {
+  // The legacy Telegram diagnostic supplies a numeric ID. Password sessions
+  // supply the canonical subject already owned by the account provider.
+  const expectedSubject = typeof identity === 'string' ? `tg:${identity}` : identity.expectedSubject;
   const response = await requestBrowserDexieToken(publicKey, signal);
   if (response.status !== 200) return { status: response.status, subjectMatches: null };
 
   const value: unknown = await response.json().catch(() => null);
   return {
     status: response.status,
-    subjectMatches: isCloudTokenResponse(value) ? value.claims.sub === `tg:${telegramUserId}` : null,
+    subjectMatches: isCloudTokenResponse(value) ? value.claims.sub === expectedSubject : null,
   };
 }
 

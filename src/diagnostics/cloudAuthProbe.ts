@@ -1,4 +1,4 @@
-import { checkBrowserDexieCloudToken, getDexieCloudTokens } from '../api';
+import { checkBrowserDexieCloudToken, getDexieCloudTokens, type BrowserDexieTokenIdentity } from '../api';
 
 /**
  * One-shot production auth probe. Unlike the Dexie Cloud Addon, it does not
@@ -10,9 +10,9 @@ export async function runCloudAuthProbe(initData: string): Promise<void> {
   await getDexieCloudTokens(initData, { public_key: await createPublicKey() });
 }
 
-export async function runBrowserCloudAuthProbe(telegramUserId: string, signal: AbortSignal) {
+export async function runBrowserCloudAuthProbe(identity: BrowserDexieTokenIdentity, signal: AbortSignal) {
   const publicKey = await createPublicKey();
-  return checkBrowserDexieCloudToken(publicKey, telegramUserId, signal);
+  return checkBrowserDexieCloudToken(publicKey, identity, signal);
 }
 
 async function createPublicKey(): Promise<string> {

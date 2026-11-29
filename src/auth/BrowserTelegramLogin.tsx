@@ -165,7 +165,7 @@ export function BrowserTelegramLogin({ onPasswordSession }: {
                 Пока используйте полную версию через @mezfit_bot.
               </Text>
               {debugDexieEnabled && (
-                <BrowserDexieDiagnostic telegramUserId={state.identity.telegramUserId} disabled={busy} />
+                <BrowserDexieDiagnostic identity={state.identity.telegramUserId} disabled={busy} />
               )}
               <Button variant="secondary" onClick={() => void signOut()} disabled={busy}>
                 Выйти
