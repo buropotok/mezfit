@@ -70,4 +70,5 @@ jobs:
           YC_FUNCTION_ID: ${{ vars.YC_FUNCTION_ID }}
           YC_FOLDER_ID: ${{ vars.YC_FOLDER_ID }}
           CHECK_ONLY: ${{ inputs.check_only }}
+          MEZFIT_MEDIA_DELEGATION_PUBLIC_KEY: ${{ vars.MEZFIT_MEDIA_DELEGATION_PUBLIC_KEY }}
         run: python3 tools/yandex-media/deploy.py
