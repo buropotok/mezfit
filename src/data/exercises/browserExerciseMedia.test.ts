@@ -18,10 +18,9 @@ it('uses only Yandex for a browser Base 2 preview', async () => {
 });
 
 it('verifies a downloaded browser GIF against the content-addressed ID', async () => {
-  const bytes = new TextEncoder().encode('GIF89a-test-data');
-  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+  const gif = new Blob(['GIF89a-test-data'], { type: 'image/gif' });
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', await gif.arrayBuffer()));
   const hex = Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('');
-  const gif = new Blob([bytes], { type: 'image/gif' });
   const fetchImage = vi.fn().mockResolvedValue(new Response(gif));
   vi.stubGlobal('fetch', fetchImage);
   const result = await fetchFitnessProgramerMedia({ id: 'fitnessprogramer:gif:' + hex, format: 'gif' },
