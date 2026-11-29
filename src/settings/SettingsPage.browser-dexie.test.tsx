@@ -6,7 +6,7 @@ import type { NavigationContext } from '../NavigationShell';
 
 const { useCloudConnections, runBrowserCloudAuthProbe } = vi.hoisted(() => ({
   useCloudConnections: vi.fn(),
-  runBrowserCloudAuthProbe: vi.fn(),
+  runBrowserCloudAuthProbe: vi.fn<(userId: string, signal: AbortSignal) => Promise<{ status: number; subjectMatches: boolean | null }>>(),
 }));
 vi.mock('../data/cloud/CloudConnectionsProvider', async (importOriginal) => ({
   ...await importOriginal<typeof import('../data/cloud/CloudConnectionsProvider')>(),
@@ -65,6 +65,14 @@ describe('password browser Dexie diagnostics', () => {
     expect(await screen.findByText('HTTP 401 · Сервер не выдал токен')).toBeTruthy();
   });
 
+  it('distinguishes a mismatched account from a rejected token', async () => {
+    runBrowserCloudAuthProbe.mockResolvedValue({ status: 200, subjectMatches: false });
+    render(<SettingsPage browserLogout={browserLogout} onNavigationContextChange={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Проверить подключение Dexie' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Проверить Dexie' }));
+    expect(await screen.findByText('HTTP 200 · ID совпадает: нет')).toBeTruthy();
+  });
+
   it('does not expose the browser-only entry in the Mini App', () => {
     useCloudConnections.mockReturnValue(null);
     render(<SettingsPage onNavigationContextChange={vi.fn()} />);
@@ -72,16 +80,18 @@ describe('password browser Dexie diagnostics', () => {
     expect(runBrowserCloudAuthProbe).not.toHaveBeenCalled();
   });
 
-  it('cancels the probe when leaving the diagnostics page', () => {
-    runBrowserCloudAuthProbe.mockImplementation(() => new Promise(() => {}));
+  it('cancels the probe when leaving the diagnostics page', async () => {
+    runBrowserCloudAuthProbe.mockImplementation((_userId, signal) => new Promise((_resolve, reject) => {
+      signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true });
+    }));
     const navigation = vi.fn<(context: NavigationContext | null) => void>();
     render(<SettingsPage browserLogout={browserLogout} onNavigationContextChange={navigation} />);
     fireEvent.click(screen.getByRole('button', { name: 'Проверить подключение Dexie' }));
     fireEvent.click(screen.getByRole('button', { name: 'Проверить Dexie' }));
-    const signal = runBrowserCloudAuthProbe.mock.calls[0][1] as AbortSignal;
+    const signal = runBrowserCloudAuthProbe.mock.calls[0][1];
     expect(signal.aborted).toBe(false);
     const context = navigation.mock.lastCall?.[0];
-    act(() => context?.onBack?.());
+    await act(async () => { context?.onBack?.(); });
     expect(signal.aborted).toBe(true);
   });
 });
