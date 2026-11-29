@@ -103,3 +103,25 @@ it('refuses unauthenticated and unsupported uploads before any network request',
     .rejects.toMatchObject({ code: 'INVALID_TYPE' });
   expect(transport).not.toHaveBeenCalled();
 });
+
+
+it('uses cookie auth for browser sign and verify but omits credentials from direct object PUT', async () => {
+  const subject = 'tg:4503599627370497';
+  vi.stubGlobal('Telegram', { WebApp: { initData: '' } });
+  const transport = vi.fn<typeof fetch>(async (url, init) => {
+    if (url === '/api/discussion-media/browser') {
+      expect(init?.credentials).toBe('same-origin');
+      const body = JSON.parse(String(init?.body));
+      expect(body).toMatchObject({ expectedSubject: subject, storageKey: key, contentType: 'image/jpeg', sizeBytes: 6 });
+      expect(body).not.toHaveProperty('initData');
+      return body.operation === 'r2-sign' ? response() : Response.json({ present: true });
+    }
+    expect(url).toBe(putUrl);
+    expect(init).toMatchObject({ method: 'PUT', credentials: 'omit', headers: { 'Content-Type': 'image/jpeg', 'If-None-Match': '*' } });
+    return new Response(null, { status: 412 });
+  });
+  vi.stubGlobal('fetch', transport);
+  expect(await uploadCloudflareMedia(file(), { retryKey: key, browserSubject: subject })).toMatchObject({ key });
+  expect(transport.mock.calls.map(([url, init]) => url === '/api/discussion-media/browser'
+    ? JSON.parse(String(init?.body)).operation : 'PUT')).toEqual(['r2-sign', 'PUT', 'r2-verify']);
+});
