@@ -77,7 +77,7 @@ function galleryMediaSource(attachment: MessageAttachment, accountId: string, th
   const src = storageKey && directMediaUrl(storageKey);
   if (!storageKey || !src || mediaType === 'voice' || mediaType === 'video-note') return null;
   const readIdentity = {
-    accountId, browserSession, realmId: attachment.realmId, messageId: attachment.messageId, attachmentId: attachment.id,
+    accountId, ...(browserSession ? { browserSession: true } : {}), realmId: attachment.realmId, messageId: attachment.messageId, attachmentId: attachment.id,
   };
   const preview = (mediaType === 'video' || !thumbnail) && attachment.preview;
   const previewSrc = preview && directMediaUrl(preview.storageKey);
@@ -666,7 +666,7 @@ function OpenDiscussion({ repository, threadId, anchor, focusMessageId, onClose,
         : attachment.mediaType === 'voice' ? 'голосовое'
           : attachment.mediaType === 'video-note' ? 'видеокружок' : 'видео';
       return [saveItem(attachment.id, { url, mediaType: attachment.mediaType,
-        cache: { accountId: repository.actorUserId, browserSession: browserMedia, storageKey, mimeType, sizeBytes,
+        cache: { accountId: repository.actorUserId, ...(browserMedia ? { browserSession: true } : {}), storageKey, mimeType, sizeBytes,
           realmId: attachment.realmId, messageId: attachment.messageId, attachmentId: attachment.id } },
         list.length > 1 ? `Сохранить ${kind} ${index + 1}` : 'Сохранить')];
     }),
@@ -834,13 +834,13 @@ function OpenDiscussion({ repository, threadId, anchor, focusMessageId, onClose,
                     const src = directMediaUrl(storageKey);
                     return src && <DiscussionVoice key={attachment.id} src={src} waveform={waveform ?? []}
                       durationMs={(durationSeconds ?? 0) * 1000} meta={meta} onMenu={onMenu}
-                      cache={{ accountId: repository.actorUserId, browserSession: browserMedia, storageKey, mimeType, sizeBytes,
+                      cache={{ accountId: repository.actorUserId, ...(browserMedia ? { browserSession: true } : {}), storageKey, mimeType, sizeBytes,
                          realmId: attachment.realmId, messageId: attachment.messageId, attachmentId: attachment.id }} />;
                   }
                   if (attachment.mediaType === 'video-note' && attachment.storageKey) {
                     const { storageKey, mimeType, sizeBytes, durationSeconds } = attachment;
                     const src = directMediaUrl(storageKey);
-                    const readIdentity = { accountId: repository.actorUserId, browserSession: browserMedia, realmId: attachment.realmId,
+                    const readIdentity = { accountId: repository.actorUserId, ...(browserMedia ? { browserSession: true } : {}), realmId: attachment.realmId,
                       messageId: attachment.messageId, attachmentId: attachment.id };
                     const preview = attachment.preview;
                     const poster = preview && directMediaUrl(preview.storageKey);
