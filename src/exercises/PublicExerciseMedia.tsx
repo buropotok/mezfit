@@ -1,5 +1,6 @@
 import { fitnessProgramerGifFromReference } from '../data/exercises/fitnessProgramerCatalogue';
-import { useLocalFitnessProgramerGif } from './FitnessProgramerProvider';
+import { useExerciseMediaBrowserMode, useLocalFitnessProgramerGif } from './FitnessProgramerProvider';
+import { resolveExerciseMediaReference } from '../data/exercises/browserExerciseMedia';
 import { useEffect, useState } from 'react';
 import type { CatalogueExerciseRow } from '../data/exercises/coachExerciseTypes';
 import { exerciseImageUrl } from '../data/exercises/publicExerciseMedia';
@@ -24,7 +25,8 @@ export function PublicExerciseMedia({
   const reference = exerciseImageUrl(row);
   const gifId = fitnessProgramerGifFromReference(reference);
   const localGif = useLocalFitnessProgramerGif(gifId);
-  const mediaUrl = gifId ? localGif : reference;
+  const browserSession = useExerciseMediaBrowserMode();
+  const mediaUrl = gifId ? localGif : resolveExerciseMediaReference(reference, browserSession);
   const personal = isPersonalExerciseMediaUrl(mediaUrl);
   const [local, setLocal] = useState<{ source: string; url: string } | null>(null);
   const [cacheResolved, setCacheResolved] = useState(false);

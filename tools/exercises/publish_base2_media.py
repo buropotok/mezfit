@@ -13,9 +13,6 @@ from threading import Lock
 from urllib.error import HTTPError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-from PIL import Image, ImageOps
-
-
 PREFIX = "exercises/base2/v1/"
 YANDEX = "https://storage.yandexcloud.net/mezfit-comm-poc-20261106/"
 CF_API = "https://api.cloudflare.com/client/v4/"
@@ -61,6 +58,8 @@ def request(method, url, headers, body=None, allowed=()):
 
 
 def make_preview(data):
+    from PIL import Image, ImageOps
+
     with Image.open(BytesIO(data)) as image:
         image.seek(0)
         frame = ImageOps.contain(image.convert("RGBA"), (120, 120), Image.Resampling.LANCZOS)
