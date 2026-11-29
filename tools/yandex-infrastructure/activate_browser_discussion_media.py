@@ -81,7 +81,7 @@ def activate(api, patch, folder, deploy_sa, signer_url):
     serving = select_tagged_version(versions, DISCUSSION_MEDIA_TAG)
     content, fingerprint = source_package()
     fields = candidate_fields(baseline, function_id, runtime_id, binding, signer_url, fingerprint)
-    candidate, _ = prepare_browser_version(api, function_id, fields, content, DISCUSSION_MEDIA_TAG, versions)
+    candidate, _ = prepare_browser_version(api, function_id, fields, content, DISCUSSION_MEDIA_TAG, versions, folder=folder)
     fresh, fresh_spec = gateway_state(api, folder)
     active = function_version_list(api, function_id)
     if (fresh["id"] != gateway["id"] or fresh_spec != spec

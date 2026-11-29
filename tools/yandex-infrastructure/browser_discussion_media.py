@@ -12,7 +12,9 @@ from urllib.request import Request, build_opener
 
 from activate_browser_discussion_media import KEY_ENV, KEY_NAME, activate, candidate_fields, private_key_binding
 from browser_auth_bootstrap import IAM_SERVICE_ACCOUNTS, LOCKBOX, RUNTIME_ACCOUNT_NAME, RUNTIME_PAYLOAD_ROLE, access_bindings
-from deploy_account_replica import configure_route, ensure, find, gateway_state, prepare_browser_version
+from deploy_account_replica import (
+    configure_route, ensure, find, gateway_state, matches_browser_version, prepare_browser_version,
+)
 from deploy_browser_auth import (
     VERSIONS, function_bindings, function_version_list, has_gateway_invoker, request_api,
     select_tagged_version, source_package,
@@ -114,15 +116,15 @@ def invoke(opener, token, function_id, tag, expected=None):
     return value
 
 
-def private_tag(api, function_id, tag, fields, content):
+def private_tag(api, folder, function_id, tag, fields, content):
     versions = function_version_list(api, function_id)
     previous = select_tagged_version(versions, tag)
-    candidate, _ = prepare_browser_version(api, function_id, fields, content, tag, versions)
+    candidate, _ = prepare_browser_version(api, function_id, fields, content, tag, versions, folder=folder)
     if (previous or {}).get("id") != candidate["id"]:
         label = f"Set private operator tag {tag}"
         await_operation(api, api(f"{VERSIONS}/{candidate['id']}:setTag", label, {"tag": tag}), label)
     actual = select_tagged_version(function_version_list(api, function_id), tag)
-    if not actual or actual.get("id") != candidate["id"]:
+    if not actual or actual.get("id") != candidate["id"] or not matches_browser_version(actual, fields, folder):
         raise WebHostingError("Private media operator tag failed readback.")
 
 
@@ -137,7 +139,7 @@ def provision_key(api, opener, token, folder, deploy_sa):
         "serviceAccountId": deploy_sa, "resources": {"memory": "134217728"}, "executionTimeout": "25s",
         "environment": {"YC_FOLDER_ID": folder}, "secrets": [], "description": description,
     }
-    private_tag(api, function["id"], "bootstrap", fields, content)
+    private_tag(api, folder, function["id"], "bootstrap", fields, content)
     result = invoke(opener, token, function["id"], "bootstrap")
     if result != "EXISTS":
         if not resource_id(result):
@@ -220,7 +222,7 @@ def verify(api, opener, token, folder, deploy_sa, signer_url, secret):
     _, fingerprint = source_package()
     baseline = select_tagged_version(versions, DEXIE_TOKEN_TAG)
     fields = candidate_fields(baseline, function_id, runtime_id, binding, signer_url, fingerprint)
-    if (not production or any(production.get(name) != value for name, value in fields.items())
+    if (not production or not matches_browser_version(production, fields, folder)
             or spec["paths"].get(DISCUSSION_MEDIA_PATH) != browser_discussion_media_route(function_id, deploy_sa)):
         raise WebHostingError("Installed Browser Auth version or Gateway route differs from the approved configuration.")
     for host in domains:
@@ -242,7 +244,7 @@ def verify(api, opener, token, folder, deploy_sa, signer_url, secret):
             "MEZFIT_BROWSER_MEDIA_PROBE_ORIGINS": ",".join(ORIGINS),
         },
     }
-    private_tag(api, function_id, PROBE_TAG, probe, content)
+    private_tag(api, folder, function_id, PROBE_TAG, probe, content)
     invoke(opener, token, function_id, PROBE_TAG, "KEY_SIGNERS_CORS_OK")
     print("Verified Lockbox key, both signers, conditional PUT, R2 object verification and privacy, and Yandex Range.")
 
