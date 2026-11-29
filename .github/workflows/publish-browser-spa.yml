@@ -1,0 +1,123 @@
+name: Publish browser SPA
+
+on:
+  workflow_call:
+    inputs:
+      operation:
+        description: Browser media rollout operation, empty for a normal release
+        type: string
+        default: ''
+
+# The calling release workflow holds the shared production lock.
+jobs:
+  publish:
+    if: >-
+      github.repository == 'buropotok/mezfit' && github.ref == 'refs/heads/main' &&
+      ((inputs.operation == '' &&
+        github.workflow_ref == 'buropotok/mezfit/.github/workflows/deploy-mezfit-account-replica.yml@refs/heads/main') ||
+       (github.actor == github.repository_owner && github.triggering_actor == github.repository_owner &&
+        github.event_name == 'workflow_dispatch' &&
+        github.workflow_ref == 'buropotok/mezfit/.github/workflows/activate-browser-discussion-media.yml@refs/heads/main' &&
+        ((inputs.operation == 'enable' && github.event.inputs.confirm == 'ACTIVATE_BROWSER_DISCUSSION_MEDIA') ||
+         (inputs.operation == 'rollback' && github.event.inputs.confirm == 'ROLLBACK_BROWSER_DISCUSSION_MEDIA'))))
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Require current main for deployment
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq '.commit.sha')" = "$GITHUB_SHA"
+      - name: Acquire short-lived Yandex token to read managed media state
+        id: media_iam
+        uses: docker://ghcr.io/yc-actions/yc-iam-token-fed:1.0.0
+        with:
+          yc-sa-id: ${{ vars.YC_DEPLOY_SA_ID }}
+      - name: Read managed browser media configuration
+        id: media_state
+        env:
+          YC_FOLDER_ID: ${{ vars.YC_FOLDER_ID }}
+          YC_IAM_TOKEN: ${{ steps.media_iam.outputs.token }}
+          MEZFIT_MEDIA_DELEGATION_PUBLIC_KEY: ${{ vars.MEZFIT_MEDIA_DELEGATION_PUBLIC_KEY }}
+          VITE_DISCUSSION_BROWSER_MEDIA_ENABLED: ${{ vars.VITE_DISCUSSION_BROWSER_MEDIA_ENABLED }}
+        run: python3 tools/yandex-infrastructure/browser_discussion_media.py read
+
+      - name: Verify requested browser media release state
+        if: inputs.operation != ''
+        env:
+          OPERATION: ${{ inputs.operation }}
+          ENABLED: ${{ steps.media_state.outputs.enabled }}
+        run: |
+          set -euo pipefail
+          case "$OPERATION:$ENABLED" in
+            enable:true|rollback:false) ;;
+            *) echo "::error::Managed browser media state does not match the requested operation"; exit 1 ;;
+          esac
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - run: npm ci
+      - name: Build current SPA for Yandex
+        run: npm run build
+        env:
+          VITE_CLOUD_ASSIGNED_PROGRAMS_ENABLED: ${{ vars.VITE_CLOUD_ASSIGNED_PROGRAMS_ENABLED }}
+          VITE_CLOUD_PROGRAM_MANAGEMENT_ENABLED: ${{ vars.VITE_CLOUD_PROGRAM_MANAGEMENT_ENABLED }}
+          VITE_CLOUD_DISCUSSIONS_ENABLED: ${{ vars.VITE_CLOUD_DISCUSSIONS_ENABLED }}
+          VITE_YANDEX_MEDIA_FUNCTION_URL: ${{ vars.VITE_YANDEX_MEDIA_FUNCTION_URL }}
+          VITE_DISCUSSION_BROWSER_MEDIA_ENABLED: ${{ steps.media_state.outputs.enabled }}
+          VITE_DISCUSSION_PHOTO_SENDER_PREFIX_ENABLED: ${{ vars.VITE_DISCUSSION_PHOTO_SENDER_PREFIX_ENABLED }}
+          VITE_DISCUSSION_PHOTO_VARIANTS_ENABLED: ${{ vars.VITE_DISCUSSION_PHOTO_VARIANTS_ENABLED }}
+          VITE_DISCUSSION_VIDEO_VARIANTS_ENABLED: ${{ vars.VITE_DISCUSSION_VIDEO_VARIANTS_ENABLED }}
+          VITE_DISCUSSION_VIDEO_NOTE_VARIANTS_ENABLED: ${{ vars.VITE_DISCUSSION_VIDEO_NOTE_VARIANTS_ENABLED }}
+
+      - name: Check whether this commit is still the head of main
+        id: current
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          current=$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq '.commit.sha')
+          if [[ "$current" == "$GITHUB_SHA" ]]; then
+            echo "release=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Main has advanced. This release is superseded."
+            echo "release=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Acquire Yandex token using existing GitHub OIDC federation
+        if: steps.current.outputs.release == 'true'
+        id: yc_iam
+        uses: docker://ghcr.io/yc-actions/yc-iam-token-fed:1.0.0
+        with:
+          yc-sa-id: ${{ vars.YC_DEPLOY_SA_ID }}
+
+      - name: Prevent a superseded owner rollout from reporting success
+        if: inputs.operation != '' && steps.current.outputs.release != 'true'
+        run: exit 1
+
+      - name: Upload and verify current SPA
+        if: steps.current.outputs.release == 'true'
+        env:
+          YC_FOLDER_ID: ${{ vars.YC_FOLDER_ID }}
+          YC_DEPLOY_SA_ID: ${{ vars.YC_DEPLOY_SA_ID }}
+          YC_IAM_TOKEN: ${{ steps.yc_iam.outputs.token }}
+          VITE_DISCUSSION_BROWSER_MEDIA_ENABLED: ${{ steps.media_state.outputs.enabled }}
+        run: python3 tools/yandex-infrastructure/publish_spa.py
+      - name: Final live browser smoke
+        if: inputs.operation != ''
+        env:
+          BROWSER_MEDIA_ROLLBACK: ${{ inputs.operation == 'rollback' }}
+          MEZFIT_PASSWORD_AUTH_ENABLED: ${{ vars.MEZFIT_PASSWORD_AUTH_ENABLED }}
+          VITE_DISCUSSION_BROWSER_MEDIA_ENABLED: ${{ steps.media_state.outputs.enabled }}
+        run: python3 tools/yandex-infrastructure/smoke_browser_release.py
