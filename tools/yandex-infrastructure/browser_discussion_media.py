@@ -11,6 +11,7 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, build_opener
 
 from activate_browser_discussion_media import KEY_ENV, KEY_NAME, activate, candidate_fields, private_key_binding
+from browser_discussion_media_storage import verify_storage
 from browser_auth_bootstrap import IAM_SERVICE_ACCOUNTS, LOCKBOX, RUNTIME_ACCOUNT_NAME, RUNTIME_PAYLOAD_ROLE, access_bindings
 from deploy_account_replica import (
     configure_route, ensure, find, gateway_state, matches_browser_version, prepare_browser_version,
@@ -81,7 +82,7 @@ def serving(api, folder, deploy_sa):
     return gateway, spec, function["id"], runtime["id"]
 
 
-def invoke(opener, token, function_id, tag, expected=None):
+def invoke(opener, token, function_id, tag, expected=None, *, data=b""):
     url = f"https://functions.yandexcloud.net/{function_id}?tag={tag}"
     try:
         with opener.open(Request(url), timeout=15):
@@ -92,7 +93,9 @@ def invoke(opener, token, function_id, tag, expected=None):
                 raise WebHostingError(f"Private media operator {tag}: anonymous invocation returned HTTP {error.code}.") from None
     except (URLError, OSError):
         raise WebHostingError(f"Private media operator {tag}: could not verify private invocation.") from None
-    req = Request(url, data=b"", method="POST", headers={"Authorization": "Bearer " + token})
+    req = Request(url, data=data, method="POST", headers={
+        "Authorization": "Bearer " + token, "Content-Type": "text/plain; charset=utf-8",
+    })
     try:
         try:
             response = opener.open(req, timeout=55)
@@ -100,7 +103,9 @@ def invoke(opener, token, function_id, tag, expected=None):
             response = error
         with response:
             status = response.code
-            raw = response.read(1024)
+            raw = response.read(8193)
+            if len(raw) > 8192:
+                raise WebHostingError(f"Private media operator {tag} response exceeds the safe limit.")
         try:
             parsed = json.loads(raw)
         except ValueError:
@@ -113,7 +118,7 @@ def invoke(opener, token, function_id, tag, expected=None):
         raise WebHostingError(f"Private discussion-media operator {tag}: HTTP {status}{detail}; check required IAM or probe stage.")
     if not isinstance(value, str) or (expected is not None and value != expected):
         raise WebHostingError(f"Private discussion-media operator {tag} returned an unexpected result.")
-    return value
+    return parsed
 
 
 def private_tag(api, folder, function_id, tag, fields, content):
@@ -140,7 +145,7 @@ def provision_key(api, opener, token, folder, deploy_sa):
         "environment": {"YC_FOLDER_ID": folder}, "secrets": [], "description": description,
     }
     private_tag(api, folder, function["id"], "bootstrap", fields, content)
-    result = invoke(opener, token, function["id"], "bootstrap")
+    result = invoke(opener, token, function["id"], "bootstrap")["status"]
     if result != "EXISTS":
         if not resource_id(result):
             raise WebHostingError("Private key bootstrap did not return a valid operation ID.")
@@ -241,11 +246,12 @@ def verify(api, opener, token, folder, deploy_sa, signer_url, secret):
         "environment": {
             PUBLIC_KEY: key, "MEZFIT_YANDEX_MEDIA_SIGNER_URL": signer_url,
             "CLOUDFLARE_ACCOUNT_ID": os.environ["CLOUDFLARE_ACCOUNT_ID"],
-            "MEZFIT_BROWSER_MEDIA_PROBE_ORIGINS": ",".join(ORIGINS),
         },
     }
     private_tag(api, folder, function_id, PROBE_TAG, probe, content)
-    invoke(opener, token, function_id, PROBE_TAG, "KEY_SIGNERS_CORS_OK")
+    tickets = invoke(opener, token, function_id, PROBE_TAG, "KEY_SIGNERS_OK")
+    verify_storage(opener, tickets, key, os.environ["CLOUDFLARE_ACCOUNT_ID"], ORIGINS)
+    invoke(opener, token, function_id, PROBE_TAG, "R2_FIXTURE_VERIFIED", data=b"verify")
     print("Verified Lockbox key, both signers, conditional PUT, R2 object verification and privacy, and Yandex Range.")
 
 

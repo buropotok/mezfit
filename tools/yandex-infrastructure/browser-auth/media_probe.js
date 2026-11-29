@@ -1,5 +1,5 @@
 // Deployed only as a separate, privately invoked version. No Gateway route,
-// cookie, account lookup, user data or presigned URL in a response.
+// cookie or account lookup. Only fixture-specific tickets go to the IAM caller.
 const { createHash, createPublicKey } = require('node:crypto');
 const { mediaDelegationKey, signMediaDelegation } = require('./index');
 
@@ -40,47 +40,15 @@ async function signedUrl(target, claims, key, expectedHost, expectedPath, label)
   return url;
 }
 
-function headerValues(response, name) {
-  return (response.headers.get(name) ?? '').toLowerCase().split(',').map(token => token.trim());
-}
-
-async function preflight(url, origin, method, headers, label) {
-  const result = await request(url, { method: 'OPTIONS', headers: {
-    Origin: origin, 'Access-Control-Request-Method': method, 'Access-Control-Request-Headers': headers.join(', '),
-  } });
-  const allowed = headerValues(result, 'Access-Control-Allow-Headers');
-  check(result.ok && result.headers.get('Access-Control-Allow-Origin') === origin
-    && headerValues(result, 'Access-Control-Allow-Methods').includes(method.toLowerCase())
-    && (allowed.includes('*') || headers.every(header => allowed.includes(header))),
-  label + '_HTTP_' + result.status);
-}
-
-async function uploadFixture(url, origin, label) {
-  const result = await request(url, { method: 'PUT', headers: {
-    Origin: origin, 'If-None-Match': '*', 'Content-Type': contentType,
-  }, body: fixture });
-  check(result.ok || result.status === 412, label + '_HTTP_' + result.status);
-  await result.body?.cancel();
-}
-
-async function rangeFixture(url, origin, label) {
-  const end = fixture.length - 2;
-  const result = await request(url, { headers: { Origin: origin, Range: 'bytes=0-' + end } });
-  const data = Buffer.from(await result.arrayBuffer());
-  check(result.status === 206 && result.headers.get('Content-Range') === 'bytes 0-' + end + '/' + fixture.length
-    && result.headers.get('Access-Control-Allow-Origin') === origin
-    && ['content-range', 'accept-ranges'].every(header => headerValues(result, 'Access-Control-Expose-Headers').includes(header))
-    && data.equals(fixture.subarray(0, end + 1)),
-  label + '_HTTP_' + result.status);
-}
-
-function response(statusCode, status) {
+function response(statusCode, status, fields = {}) {
   return { statusCode, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
-    body: JSON.stringify({ status }) };
+    body: JSON.stringify({ status, ...fields }) };
 }
 
 exports.handler = async function (event) {
-  if (event.httpMethod !== 'POST' || event.body) return response(400, 'INVALID_PROBE_INVOCATION');
+  if (event.httpMethod !== 'POST' || (event.body && event.body !== 'verify')) {
+    return response(400, 'INVALID_PROBE_INVOCATION');
+  }
   const key = process.env.MEZFIT_MEDIA_DELEGATION_PRIVATE_KEY;
   let stage = 'LOCKBOX_KEY_MATCH';
   try {
@@ -91,8 +59,6 @@ exports.handler = async function (event) {
     const account = process.env.CLOUDFLARE_ACCOUNT_ID;
     check(/^https:\/\/functions\.yandexcloud\.net\/[a-z0-9]+$/.test(yandex ?? '')
       && /^[a-f0-9]{32}$/.test(account ?? ''), stage);
-    const origins = (process.env.MEZFIT_BROWSER_MEDIA_PROBE_ORIGINS ?? '').split(',');
-    check(origins.length && origins.every(origin => ['https://mezfit.online', 'https://mezfit.ru'].includes(origin)), 'PROBE_ORIGINS');
     // A fixed synthetic subject, with one conditional, harmless fixture per key pair.
     // No account or session is resolved.
     const actorId = 'tg:9007199254740991';
@@ -100,6 +66,16 @@ exports.handler = async function (event) {
     const fixtureId = createHash('sha256').update('mezfit-infrastructure-media-probe-v1:' + installed).digest('hex');
     const storageKey = 'mvp-media/' + sender + '/' + fixtureId;
     const claims = { version: 1, actorId, storageKey, contentType, sizeBytes: fixture.length };
+    if (event.body === 'verify') {
+      stage = 'R2_VERIFY';
+      const proof = signMediaDelegation(key, { ...claims, issuedAt: Math.floor(Date.now() / 1000),
+        audience: 'mezfit-r2-media', operation: 'r2-verify' });
+      const result = await post(r2 + 'verify', { delegation: proof });
+      const body = await result.json();
+      check(result.status === 200 && body.present === true, 'R2_VERIFY_HTTP_' + result.status);
+      return response(200, 'R2_FIXTURE_VERIFIED');
+    }
+
     stage = 'REJECT_INVALID_DELEGATIONS';
     const invalid = { payload: 'e30', signature: 'A'.repeat(86) };
     await Promise.all([rejected(yandex, invalid, 'YANDEX_INVALID_DELEGATION'), rejected(r2 + 'sign', invalid, 'R2_INVALID_DELEGATION')]);
@@ -114,35 +90,11 @@ exports.handler = async function (event) {
         '/' + storageKey, 'R2_SIGN'),
     ]);
 
-    stage = 'STORAGE_CORS';
-    const yandexRead = yandexObject.origin + yandexObject.pathname;
-    const r2Read = r2Object.origin + r2Object.pathname;
-    await Promise.all(origins.flatMap((origin, index) => [
-      preflight(yandexObject, origin, 'PUT', ['content-type', 'if-none-match'], 'YANDEX_CORS_PUT_' + index),
-      preflight(yandexRead, origin, 'GET', ['range'], 'YANDEX_CORS_RANGE_' + index),
-      preflight(r2Object, origin, 'PUT', ['content-type', 'if-none-match'], 'R2_CORS_PUT_' + index),
-      preflight(r2Read, origin, 'GET', ['range'], 'R2_CORS_RANGE_' + index),
-    ]));
-    stage = 'SIGNED_STORAGE_PUT';
-    await Promise.all([
-      uploadFixture(yandexObject, origins[0], 'YANDEX_SIGNED_PUT'),
-      uploadFixture(r2Object, origins[0], 'R2_SIGNED_PUT'),
-    ]);
-    stage = 'STORAGE_READBACK';
-    await Promise.all([
-      ...origins.map((origin, index) => rangeFixture(yandexRead, origin, 'YANDEX_RANGE_' + index)),
-      (async () => {
-        const proof = signMediaDelegation(key, { ...r2Claims, issuedAt: Math.floor(Date.now() / 1000),
-          operation: 'r2-verify' });
-        const result = await post(r2 + 'verify', { delegation: proof });
-        const body = await result.json();
-        check(result.status === 200 && body.present === true, 'R2_VERIFY_HTTP_' + result.status);
-        const anonymous = await request(r2Read);
-        check([401, 403].includes(anonymous.status), 'R2_ANONYMOUS_READ_HTTP_' + anonymous.status);
-        await anonymous.body?.cancel();
-      })(),
-    ]);
-    return response(200, 'KEY_SIGNERS_CORS_OK');
+    return response(200, 'KEY_SIGNERS_OK', {
+      fixture: fixture.toString('base64'),
+      yandexPut: yandexObject.href,
+      r2Put: r2Object.href,
+    });
   } catch (error) {
     // Never serialize fetch errors: they can include URLs or response content.
     return response(502, /^[A-Z][A-Z0-9_]{2,60}$/.test(error?.message ?? '') ? error.message : stage);
