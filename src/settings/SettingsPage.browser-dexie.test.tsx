@@ -3,10 +3,11 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SettingsPage } from './SettingsPage';
 import type { NavigationContext } from '../NavigationShell';
+import type { BrowserDexieTokenIdentity } from '../api';
 
 const { useCloudConnections, runBrowserCloudAuthProbe } = vi.hoisted(() => ({
   useCloudConnections: vi.fn(),
-  runBrowserCloudAuthProbe: vi.fn<(userId: string, signal: AbortSignal) => Promise<{ status: number; subjectMatches: boolean | null }>>(),
+  runBrowserCloudAuthProbe: vi.fn<(identity: BrowserDexieTokenIdentity, signal: AbortSignal) => Promise<{ status: number; subjectMatches: boolean | null }>>(),
 }));
 vi.mock('../data/cloud/CloudConnectionsProvider', async (importOriginal) => ({
   ...await importOriginal<typeof import('../data/cloud/CloudConnectionsProvider')>(),
@@ -46,7 +47,7 @@ describe('password browser Dexie diagnostics', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Проверить Dexie' }));
     expect(await screen.findByText('HTTP 200 · ID совпадает: да')).toBeTruthy();
-    expect(runBrowserCloudAuthProbe).toHaveBeenCalledExactlyOnceWith(userId, expect.any(AbortSignal));
+    expect(runBrowserCloudAuthProbe).toHaveBeenCalledExactlyOnceWith({ expectedSubject: 'tg:' + userId }, expect.any(AbortSignal));
     expect(screen.queryByText(new RegExp(userId))).toBeNull();
 
     const context = navigation.mock.lastCall?.[0];
@@ -81,7 +82,7 @@ describe('password browser Dexie diagnostics', () => {
   });
 
   it('cancels the probe when leaving the diagnostics page', async () => {
-    runBrowserCloudAuthProbe.mockImplementation((_userId, signal) => new Promise((_resolve, reject) => {
+    runBrowserCloudAuthProbe.mockImplementation((_identity, signal) => new Promise((_resolve, reject) => {
       signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true });
     }));
     const navigation = vi.fn<(context: NavigationContext | null) => void>();
