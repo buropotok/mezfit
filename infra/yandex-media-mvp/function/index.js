@@ -1,6 +1,6 @@
 'use strict';
 
-const { createHash, createHmac, timingSafeEqual } = require('node:crypto');
+const { createHash, createHmac, createPublicKey, timingSafeEqual, verify } = require('node:crypto');
 const { createRecorder, configured: loggingConfigured, appendEvents } = require('./media-log');
 
 const bucket = 'mezfit-comm-poc-20261106';
@@ -47,6 +47,30 @@ function telegramUserId(initData, botToken, now, onReject = () => {}) {
     return Number.isSafeInteger(id) && id > 0 ? String(id) : reject('INITDATA_USER_INVALID');
   } catch {
     return reject('INITDATA_USER_JSON_INVALID');
+  }
+}
+
+// The same operation-bound P-256 proof contract is checked by the R2 Worker.
+function verifiedMediaDelegation(value, publicKey, now) {
+  if (!publicKey || !/^[A-Za-z0-9_-]{80,160}$/.test(publicKey)
+    || !value || typeof value !== 'object' || Array.isArray(value)
+    || typeof value.payload !== 'string' || !/^[A-Za-z0-9_-]{1,4096}$/.test(value.payload)
+    || typeof value.signature !== 'string' || !/^[A-Za-z0-9_-]{86}$/.test(value.signature)) return null;
+  try {
+    const key = createPublicKey({ key: Buffer.from(publicKey, 'base64url'), format: 'der', type: 'spki' });
+    if (key.asymmetricKeyType !== 'ec' || key.asymmetricKeyDetails?.namedCurve !== 'prime256v1'
+      || !verify('sha256', Buffer.from(value.payload), { key, dsaEncoding: 'ieee-p1363' },
+        Buffer.from(value.signature, 'base64url'))) return null;
+    const input = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.from(value.payload, 'base64url')));
+    const timestamp = Math.floor(now.getTime() / 1000);
+    if (!input || input.version !== 1 || input.audience !== 'mezfit-yandex-media'
+      || input.operation !== 'yandex-sign' || typeof input.actorId !== 'string'
+      || !/^tg:[1-9]\d{0,15}$/.test(input.actorId) || !Number.isSafeInteger(Number(input.actorId.slice(3)))
+      || !Number.isSafeInteger(input.issuedAt) || input.issuedAt > timestamp + 3
+      || input.issuedAt <= timestamp - 20) return null;
+    return input;
+  } catch {
+    return null;
   }
 }
 
@@ -145,15 +169,30 @@ function handleRequest(event, env, now, trace = () => {}) {
     return respond(400, { code: 'INVALID_REQUEST' });
   }
   trace('REQUEST_JSON_PARSED');
-  const userId = telegramUserId(payload?.initData, env.TELEGRAM_BOT_TOKEN, now,
-    reason => trace('TELEGRAM_AUTH_REJECTED', 'WARN', { reason }));
-  if (!userId) return respond(401, { code: 'TELEGRAM_AUTH_REQUIRED' });
-  trace('TELEGRAM_AUTH_VALID', 'INFO', { tgId: userId });
-  if (env.MEDIA_TELEGRAM_ALLOWLIST && !env.MEDIA_TELEGRAM_ALLOWLIST.split(',').some(id => id.trim() === userId)) {
-    trace('ALLOWLIST_REJECTED', 'WARN', { reason: 'USER_NOT_ALLOWED' });
-    return respond(403, { code: 'TELEGRAM_USER_DENIED' });
+  const delegated = payload && typeof payload === 'object' && Object.hasOwn(payload, 'delegation');
+  let actorId;
+  let signedAt = now;
+  if (delegated) {
+    if (headers.origin !== undefined || Object.keys(payload).length !== 1 || env.MEDIA_TELEGRAM_ALLOWLIST) {
+      return respond(403, { code: 'MEDIA_FORBIDDEN' });
+    }
+    const proof = verifiedMediaDelegation(payload.delegation, env.MEZFIT_MEDIA_DELEGATION_PUBLIC_KEY, now);
+    if (!proof) return respond(401, { code: 'UNAUTHORIZED' });
+    actorId = proof.actorId;
+    signedAt = new Date(proof.issuedAt * 1000);
+    payload = proof;
+  } else {
+    const userId = telegramUserId(payload?.initData, env.TELEGRAM_BOT_TOKEN, now,
+      reason => trace('TELEGRAM_AUTH_REJECTED', 'WARN', { reason }));
+    if (!userId) return respond(401, { code: 'TELEGRAM_AUTH_REQUIRED' });
+    trace('TELEGRAM_AUTH_VALID', 'INFO', { tgId: userId });
+    if (env.MEDIA_TELEGRAM_ALLOWLIST && !env.MEDIA_TELEGRAM_ALLOWLIST.split(',').some(id => id.trim() === userId)) {
+      trace('ALLOWLIST_REJECTED', 'WARN', { reason: 'USER_NOT_ALLOWED' });
+      return respond(403, { code: 'TELEGRAM_USER_DENIED' });
+    }
+    trace('ALLOWLIST_CHECKED', 'INFO', { reason: env.MEDIA_TELEGRAM_ALLOWLIST ? 'ALLOWED' : 'NOT_ENABLED' });
+    actorId = 'tg:' + userId;
   }
-  trace('ALLOWLIST_CHECKED', 'INFO', { reason: env.MEDIA_TELEGRAM_ALLOWLIST ? 'ALLOWED' : 'NOT_ENABLED' });
 
   const { storageKey, contentType, sizeBytes } = payload;
   const keyMatch = typeof storageKey === 'string' && /^mvp-media\/(?:([a-f0-9]{64})\/(?:(preview|full)\/)?)?[a-f0-9]{64}$/.exec(storageKey);
@@ -174,8 +213,8 @@ function handleRequest(event, env, now, trace = () => {}) {
     return respond(400, { code: 'INVALID_UPLOAD' });
   }
   const senderPrefix = keyMatch[1];
-  if (senderPrefix && ((!variant && !contentType.startsWith('image/'))
-    || senderPrefix !== createHash('sha256').update('tg:' + userId).digest('hex'))) {
+  if ((delegated && !senderPrefix) || (senderPrefix && ((!delegated && !variant && !contentType.startsWith('image/'))
+    || senderPrefix !== createHash('sha256').update(actorId).digest('hex')))) {
     trace('UPLOAD_VALIDATION_REJECTED', 'WARN', { reason: 'SENDER_PREFIX_FORBIDDEN' });
     return respond(403, { code: 'MEDIA_FORBIDDEN' });
   }
@@ -184,7 +223,8 @@ function handleRequest(event, env, now, trace = () => {}) {
   });
   trace('SIGNATURE_STARTED');
   try {
-    const signature = presignPut({ storageKey, contentType, sizeBytes }, env, now);
+    // Repeat of the exact proof cannot extend the signed URL lifetime.
+    const signature = presignPut({ storageKey, contentType, sizeBytes }, env, signedAt);
     trace('SIGNATURE_CREATED', 'INFO', { signatureExpiresAt: signature.expiresAt });
     return respond(200, signature);
   } catch (error) {
