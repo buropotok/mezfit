@@ -1,7 +1,6 @@
 import base64
 import hashlib
 import io
-import json
 import unittest
 from copy import deepcopy
 from unittest.mock import Mock
@@ -65,6 +64,29 @@ class BucketConfigurationTest(unittest.TestCase):
         self.assertFalse(cors[-1].findall("ExposeHeader"))
         config.configure(bucket, SA)
         self.assertEqual(bucket.writes, ["policy", "cors"])
+
+    def test_provider_scalar_array_policy_normalization_does_not_duplicate_rules(self):
+        bucket = FakeBucket()
+        config.configure(bucket, SA)
+        for rule in bucket.state[0]["Statement"]:
+            for key in ("Action", "Resource"):
+                if isinstance(rule.get(key), str):
+                    rule[key] = [rule[key]]
+            if isinstance(rule.get("Principal"), dict):
+                rule["Principal"]["CanonicalUser"] = [rule["Principal"]["CanonicalUser"]]
+            for keys in rule.get("Condition", {}).values():
+                for key, value in keys.items():
+                    keys[key] = [value]
+        bucket.state[0]["Statement"].reverse()
+        config.configure(bucket, SA)
+        self.assertEqual(bucket.writes, ["policy", "cors"])
+
+    def test_confirmed_absent_cors_creates_only_approved_read_rule(self):
+        bucket = FakeBucket()
+        bucket.state = (bucket.state[0], config.decode_cors(None))
+        config.configure(bucket, SA)
+        self.assertEqual(len(bucket.state[1]), 1)
+        self.assertEqual(bucket.state[1][0].findtext("ID"), config.CORS_ID)
 
     def test_conflicting_managed_rules_stop_before_any_write(self):
         for kind in ("policy", "cors"):
