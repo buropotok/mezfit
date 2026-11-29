@@ -25,19 +25,20 @@ export function FitnessProgramerProvider({ children, db, cloudError, browserSess
     ? new FitnessProgramerCatalogueRepository(db) : null, [db]);
   const [session, setSession] = useState<{
     repository: FitnessProgramerCatalogueRepository; media: FitnessProgramerMedia; state: FitnessProgramerState;
+    browserSession: boolean;
   } | null>(null);
 
   useEffect(() => {
     if (!repository) return undefined;
     let active = true;
     const media = new FitnessProgramerMedia(repository, browserSession);
-    setSession({ repository, media, state: initial });
+    setSession({ repository, media, state: initial, browserSession });
     const catalogue = repository.observe(exercises => {
       if (!active) return;
-      setSession({ repository, media, state: { exercises, error: false } });
+      setSession({ repository, media, state: { exercises, error: false }, browserSession });
       if (exercises) media.warm([...new Set(exercises.map(row => row.media_id).filter(Boolean))]);
     }, () => {
-      if (active) setSession(previous => previous?.repository === repository
+      if (active) setSession(previous => previous?.repository === repository && previous.browserSession === browserSession
         ? { ...previous, state: { ...previous.state, error: true } } : previous);
     });
     const reconnect = () => media.reconnect();
@@ -53,7 +54,7 @@ export function FitnessProgramerProvider({ children, db, cloudError, browserSess
     };
   }, [repository, browserSession]);
 
-  const current = session?.repository === repository ? session : null;
+  const current = session?.repository === repository && session.browserSession === browserSession ? session : null;
   const state = current?.state ?? initial;
   return <catalogueContext.Provider value={{
     ...state,
