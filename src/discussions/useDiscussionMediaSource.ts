@@ -6,10 +6,10 @@ import { DISCUSSION_MEDIA_KEY_PATTERN } from '../../shared/discussion-media-limi
 export function useDiscussionMediaSource(
   src: string, cache: DiscussionMediaCacheEntry | undefined, mode: 'cache-only' | 'photo' | 'video' | 'video-note', retry: number, lazy: boolean,
 ) {
-  const { accountId, storageKey, mimeType, sizeBytes, realmId, messageId, attachmentId } = cache ?? {};
+  const { accountId, browserSession, storageKey, mimeType, sizeBytes, realmId, messageId, attachmentId } = cache ?? {};
   const fullPhoto = mode === 'photo' && Boolean(storageKey && DISCUSSION_MEDIA_KEY_PATTERN.exec(storageKey)?.[2] === 'full');
   const container = useRef<HTMLDivElement>(null);
-  const identity = JSON.stringify([src, accountId, storageKey, mimeType, sizeBytes, realmId, messageId, attachmentId, mode, retry]);
+  const identity = JSON.stringify([src, accountId, browserSession, storageKey, mimeType, sizeBytes, realmId, messageId, attachmentId, mode, retry]);
   const [resolved, setResolved] = useState<{ identity: string; url: string | null; cachedUrl?: string; r2Failure?: string }>();
   const latestIdentity = useRef(identity);
   latestIdentity.current = identity;
@@ -43,7 +43,7 @@ export function useDiscussionMediaSource(
 
   useEffect(() => {
     if (!accountId || !storageKey || !mimeType || sizeBytes === undefined) return;
-    const entry = { accountId, storageKey, mimeType, sizeBytes, realmId, messageId, attachmentId };
+    const entry = { accountId, browserSession, storageKey, mimeType, sizeBytes, realmId, messageId, attachmentId };
     let active = true;
     let objectUrl: string | undefined;
     const load = async () => {
@@ -81,7 +81,7 @@ export function useDiscussionMediaSource(
       active = false;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [src, accountId, storageKey, mimeType, sizeBytes, realmId, messageId, attachmentId, mode, identity, lazy, fullPhoto]);
+  }, [src, accountId, browserSession, storageKey, mimeType, sizeBytes, realmId, messageId, attachmentId, mode, identity, lazy, fullPhoto]);
 
   const current = resolved?.identity === identity ? resolved : undefined;
   const url = !accountId ? src : current?.url;
