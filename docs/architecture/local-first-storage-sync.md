@@ -325,3 +325,13 @@ Worker endpoints or sync metadata. See user-profile.md.
 COMM-06 local v17 adds only `[id+lastReadAt]` for conditional legacy read-state
 updates. Cloud tables, fields and ACL stay unchanged; normal account opening
 performs the IndexedDB upgrade.
+
+**COMM-09 browser authorization extension (2026-11-29, implementation approval).**
+The optional browser media broker uses the verified Browser Auth session and
+the canonical Dexie subject, not a client-supplied identity. It sends a
+server-only operation-bound delegation to the existing Yandex and R2 signers;
+media bytes still travel directly to object storage. The existing Dexie
+message/attachment schema, realm authorization, local draft and replication
+queues and publication rules are unchanged. Browser writes bind new object
+keys to their account sender hash; stored keys are not rewritten during recovery.
+See communications.md for activation prerequisites and separate owner approval.
