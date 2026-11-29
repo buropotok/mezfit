@@ -8,6 +8,7 @@ import re
 import subprocess
 import sys
 from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode
 from urllib.request import Request, build_opener
 
 from activate_browser_discussion_media import KEY_ENV, KEY_NAME, activate, candidate_fields, private_key_binding
@@ -82,20 +83,23 @@ def serving(api, folder, deploy_sa):
     return gateway, spec, function["id"], runtime["id"]
 
 
-def invoke(opener, token, function_id, tag, expected=None, *, data=b""):
-    url = f"https://functions.yandexcloud.net/{function_id}?tag={tag}"
+def invoke(opener, token, function_id, tag, expected=None, *, probe=None):
+    query = {"tag": tag}
+    label = tag
+    if probe is not None:
+        query["probe"] = probe
+        label = f"{tag}/{probe}"
+    url = f"https://functions.yandexcloud.net/{function_id}?{urlencode(query)}"
     try:
         with opener.open(Request(url), timeout=15):
-            raise WebHostingError(f"Private media operator {tag} unexpectedly allows anonymous invocation.")
+            raise WebHostingError(f"Private media operator {label} unexpectedly allows anonymous invocation.")
     except HTTPError as error:
         with error:
             if error.code not in (401, 403):
-                raise WebHostingError(f"Private media operator {tag}: anonymous invocation returned HTTP {error.code}.") from None
+                raise WebHostingError(f"Private media operator {label}: anonymous invocation returned HTTP {error.code}.") from None
     except (URLError, OSError):
-        raise WebHostingError(f"Private media operator {tag}: could not verify private invocation.") from None
-    req = Request(url, data=data, method="POST", headers={
-        "Authorization": "Bearer " + token, "Content-Type": "text/plain; charset=utf-8",
-    })
+        raise WebHostingError(f"Private media operator {label}: could not verify private invocation.") from None
+    req = Request(url, data=b"", method="POST", headers={"Authorization": "Bearer " + token})
     try:
         try:
             response = opener.open(req, timeout=55)
@@ -105,19 +109,19 @@ def invoke(opener, token, function_id, tag, expected=None, *, data=b""):
             status = response.code
             raw = response.read(8193)
             if len(raw) > 8192:
-                raise WebHostingError(f"Private media operator {tag} response exceeds the safe limit.")
+                raise WebHostingError(f"Private media operator {label} response exceeds the safe limit.")
         try:
             parsed = json.loads(raw)
         except ValueError:
             parsed = None
         value = parsed.get("status") if isinstance(parsed, dict) else None
     except (URLError, OSError):
-        raise WebHostingError(f"Private discussion-media operator {tag} did not respond.") from None
+        raise WebHostingError(f"Private discussion-media operator {label} did not respond.") from None
     if status != 200:
         detail = " (" + value + ")" if isinstance(value, str) and re.fullmatch(r"[A-Z][A-Z0-9_]{2,60}", value) else ""
-        raise WebHostingError(f"Private discussion-media operator {tag}: HTTP {status}{detail}; check required IAM or probe stage.")
+        raise WebHostingError(f"Private discussion-media operator {label}: HTTP {status}{detail}; check required IAM or probe stage.")
     if not isinstance(value, str) or (expected is not None and value != expected):
-        raise WebHostingError(f"Private discussion-media operator {tag} returned an unexpected result.")
+        raise WebHostingError(f"Private discussion-media operator {label} returned an unexpected result.")
     return parsed
 
 
@@ -249,10 +253,12 @@ def verify(api, opener, token, folder, deploy_sa, signer_url, secret):
         },
     }
     private_tag(api, folder, function_id, PROBE_TAG, probe, content)
-    tickets = invoke(opener, token, function_id, PROBE_TAG, "KEY_SIGNERS_OK")
+    tickets = invoke(opener, token, function_id, PROBE_TAG, "KEY_SIGNERS_OK", probe="sign")
+    print("Verified Lockbox key and both signers. Checking storage from the release runner.", flush=True)
     verify_storage(opener, tickets, key, os.environ["CLOUDFLARE_ACCOUNT_ID"], ORIGINS)
-    invoke(opener, token, function_id, PROBE_TAG, "R2_FIXTURE_VERIFIED", data=b"verify")
-    print("Verified Lockbox key, both signers, conditional PUT, R2 object verification and privacy, and Yandex Range.")
+    print("Verified CORS, conditional PUT, R2 privacy and Yandex Range. Checking the stored R2 object.", flush=True)
+    invoke(opener, token, function_id, PROBE_TAG, "R2_FIXTURE_VERIFIED", probe="verify")
+    print("Verified the stored fixture through the R2 signer.", flush=True)
 
 
 def main():
