@@ -43,6 +43,9 @@ def main():
     expect_contract(opener, "/auth/session", 401, {"authenticated": False})
     expect_contract(opener, "/api/dexie-cloud/tokens", 401,
                     {"error": {"code": "UNAUTHORIZED", "message": "Browser authentication required"}}, post=True)
+    if os.environ.get("VITE_DISCUSSION_BROWSER_MEDIA_ENABLED") == "true":
+        expect_contract(opener, "/api/discussion-media/browser", 401,
+                        {"error": {"code": "UNAUTHORIZED", "message": "Browser authentication required"}}, post=True)
 
 
 if __name__ == "__main__":
