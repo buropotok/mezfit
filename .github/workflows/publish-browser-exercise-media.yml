@@ -1,0 +1,48 @@
+name: Publish browser exercise media to Yandex
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: 'Enter PUBLISH_BROWSER_EXERCISE_MEDIA'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-browser-exercise-media
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: >-
+      github.repository == 'buropotok/mezfit' &&
+      github.ref == 'refs/heads/main' &&
+      github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner &&
+      inputs.confirmation == 'PUBLISH_BROWSER_EXERCISE_MEDIA'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install existing media publisher dependency
+        run: python -m pip install --only-binary=:all: Pillow==12.1.1
+      - name: Get short-lived Yandex IAM token
+        id: yc_iam
+        uses: docker://ghcr.io/yc-actions/yc-iam-token-fed:1.0.0
+        with:
+          yc-sa-id: ${{ vars.YC_DEPLOY_SA_ID }}
+      - name: Publish Base 1 from GitHub and verify browser access to both bases
+        env:
+          YC_IAM_TOKEN: ${{ steps.yc_iam.outputs.token }}
+        run: python tools/exercises/publish_browser_exercise_media.py
