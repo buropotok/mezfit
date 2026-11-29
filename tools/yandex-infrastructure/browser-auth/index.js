@@ -827,7 +827,9 @@ async function discussionMedia(event, config, host) {
   }
   try {
     const result = await response.json();
-    if (input.operation === 'r2-verify' && result?.present === true) return json(200, { present: true });
+    if (input.operation === 'r2-verify') {
+      return result?.present === true ? json(200, { present: true }) : tokenError(502, 'INVALID_MEDIA_RESPONSE');
+    }
     const field = read ? 'getUrl' : 'putUrl';
     if (!isRecord(result) || result.storageKey !== input.storageKey || typeof result[field] !== 'string'
       || result[field].length > 4096 || !Number.isSafeInteger(result.expiresAt)
