@@ -1,6 +1,12 @@
 name: Deploy Yandex media gateway
 
 on:
+  workflow_call:
+    inputs:
+      browser_media:
+        description: Deployment step of the owner-confirmed browser media rollout
+        type: boolean
+        default: false
   workflow_dispatch:
     inputs:
       confirm:
@@ -16,8 +22,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: yandex-media-gateway-deploy
+  group: ${{ inputs.browser_media && format('mezfit-media-yandex-signer-{0}', github.run_id) || 'mezfit-yandex-web-gateway' }}
   cancel-in-progress: false
+  queue: max
 
 jobs:
   deploy:
@@ -26,7 +33,8 @@ jobs:
       github.ref == 'refs/heads/main' &&
       github.actor == github.repository_owner &&
       github.triggering_actor == github.repository_owner &&
-      inputs.confirm == 'DEPLOY_YANDEX_MEDIA'
+      ((inputs.browser_media && github.workflow_ref == 'buropotok/mezfit/.github/workflows/activate-browser-discussion-media.yml@refs/heads/main') ||
+       inputs.confirm == 'DEPLOY_YANDEX_MEDIA')
     runs-on: ubuntu-latest
     timeout-minutes: 12
     permissions:
@@ -35,7 +43,7 @@ jobs:
     steps:
       - name: Validate dispatch confirmation and repository variables
         env:
-          CONFIRMATION: ${{ inputs.confirm }}
+          CONFIRMATION: ${{ inputs.browser_media && 'DEPLOY_YANDEX_MEDIA' || inputs.confirm }}
           YC_DEPLOY_SA_ID: ${{ vars.YC_DEPLOY_SA_ID }}
           YC_RUNTIME_SA_ID: ${{ vars.YC_RUNTIME_SA_ID }}
           YC_FUNCTION_ID: ${{ vars.YC_FUNCTION_ID }}
@@ -63,12 +71,27 @@ jobs:
         with:
           yc-sa-id: ${{ vars.YC_DEPLOY_SA_ID }}
 
+      - name: Require current main for deployment
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq '.commit.sha')" = "$GITHUB_SHA"
+      - name: Read managed browser media configuration
+        id: media_state
+        env:
+          YC_FOLDER_ID: ${{ vars.YC_FOLDER_ID }}
+          YC_IAM_TOKEN: ${{ steps.yc_iam.outputs.token }}
+          MEZFIT_MEDIA_DELEGATION_PUBLIC_KEY: ${{ vars.MEZFIT_MEDIA_DELEGATION_PUBLIC_KEY }}
+          VITE_DISCUSSION_BROWSER_MEDIA_ENABLED: ${{ vars.VITE_DISCUSSION_BROWSER_MEDIA_ENABLED }}
+        run: python3 tools/yandex-infrastructure/browser_discussion_media.py read
+
       - name: Validate or publish the existing function version
         env:
           YC_IAM_TOKEN: ${{ steps.yc_iam.outputs.token }}
           YC_RUNTIME_SA_ID: ${{ vars.YC_RUNTIME_SA_ID }}
           YC_FUNCTION_ID: ${{ vars.YC_FUNCTION_ID }}
           YC_FOLDER_ID: ${{ vars.YC_FOLDER_ID }}
-          CHECK_ONLY: ${{ inputs.check_only }}
-          MEZFIT_MEDIA_DELEGATION_PUBLIC_KEY: ${{ vars.MEZFIT_MEDIA_DELEGATION_PUBLIC_KEY }}
+          CHECK_ONLY: ${{ inputs.check_only && 'true' || 'false' }}
+          MEZFIT_MEDIA_DELEGATION_PUBLIC_KEY: ${{ steps.media_state.outputs.public_key }}
         run: python3 tools/yandex-media/deploy.py

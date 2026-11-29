@@ -176,8 +176,22 @@ and delegates only a specific media operation to the existing signers.
 Cookies and private signing keys never leave their owning trust boundary.
 Browser-originated writes require the sender hash; R2 reads retain their exact
 realm and attachment checks. The legacy Telegram initData path remains valid.
-See the browser rollout section in communications.md. This approval does not
-authorize deployment, key provisioning or changes to IAM, ACL or storage policy.
+See the browser rollout section in communications.md.
+
+**Owner-approved browser COMM-09 deployment automation.** Only the confirmed,
+current-main owner dispatch may commission or roll back browser media. Use the
+existing OIDC deployment identity to create one protected Lockbox secret with
+one P-256 PKCS#8 `private_key`, grant the existing Browser Auth service account
+only `lockbox.payloadViewer` on that secret, and distribute the matching SPKI
+to the two existing signers. Generate the private key inside Yandex Cloud;
+never return, persist or fetch its payload from GitHub Actions. The temporary
+private Yandex bootstrap function reuses the deployment identity and is retired
+after provisioning. The workflow may add exact browser origins to media CORS,
+publish a fixed synthetic canary through existing signing paths, and reconcile
+the dedicated Gateway route and browser build flag. Existing bucket access,
+Telegram auth, Dexie schema, realm ACLs and user data must be preserved. This
+approves implementation and the owner's confirmed workflow run. The agent must
+never invoke a live operation.
 
 ## 10. Validation and error contracts
 

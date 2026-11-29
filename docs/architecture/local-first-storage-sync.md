@@ -336,4 +336,4 @@ media bytes still travel directly to object storage. The existing Dexie
 message/attachment schema, realm authorization, local draft and replication
 queues and publication rules are unchanged. Browser writes bind new object
 keys to their account sender hash; stored keys are not rewritten during recovery.
-See communications.md for activation prerequisites and separate owner approval.
+See communications.md for the owner-confirmed deployment workflow and device acceptance.

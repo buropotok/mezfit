@@ -1,6 +1,7 @@
 """Publish the checked-in media handler while carrying forward its live settings."""
 
 import base64
+import hashlib
 import io
 import json
 import os
@@ -11,7 +12,7 @@ import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import HTTPRedirectHandler, Request, build_opener
-from zipfile import ZIP_DEFLATED, ZipFile
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 FUNCTIONS = "https://serverless-functions.api.cloud.yandex.net/functions/v1"
 OPERATIONS = "https://operation.api.cloud.yandex.net/operations"
@@ -88,7 +89,9 @@ def package_source():
     archive = io.BytesIO()
     with ZipFile(archive, "w", compression=ZIP_DEFLATED) as bundle:
         for filename in ("index.js", "media-log.js", "package.json"):
-            bundle.write(SOURCE / filename, filename)
+            item = ZipInfo(filename, date_time=(2026, 1, 1, 0, 0, 0))
+            item.compress_type = ZIP_DEFLATED
+            bundle.writestr(item, (SOURCE / filename).read_bytes())
     return base64.b64encode(archive.getvalue()).decode("ascii")
 
 
@@ -124,6 +127,8 @@ def deploy():
     previous = latest()
     settings = runtime_settings(previous)
     media_public_key = os.environ.get("MEZFIT_MEDIA_DELEGATION_PUBLIC_KEY", "")
+    if settings.get("environment", {}).get("MEZFIT_MEDIA_DELEGATION_PUBLIC_KEY", "") not in ("", media_public_key):
+        raise DeployError("Existing Yandex media public key differs from the managed Lockbox key.")
     if media_public_key:
         if not re.fullmatch(r"[A-Za-z0-9_-]{80,160}", media_public_key):
             raise DeployError("Invalid media delegation public key format.")
@@ -144,10 +149,16 @@ def deploy():
         "executionTimeout": "10s",
         "serviceAccountId": runtime_account,
     }
+    package = package_source()
+    description = "Mezfit media handler SHA256:" + hashlib.sha256(package.encode("ascii")).hexdigest()
+    if (previous.get("description") == description and runtime_settings(previous) == settings
+            and all(previous.get(key) == value for key, value in release.items())):
+        print("Current media signer version already matches the source and requested settings.")
+        return
     payload = {
         **settings, **release, "functionId": function_id,
-        "description": f"Mezfit media handler from {os.environ['GITHUB_SHA']}",
-        "content": package_source(),
+        "description": description,
+        "content": package,
     }
     if latest()["id"] != previous["id"]:
         raise DeployError("Current version changed during preparation. Restart after inspecting the change.")
@@ -167,7 +178,7 @@ def deploy():
         raise DeployError("Yandex did not report a successful publication. Inspect the operation in Yandex Cloud.")
 
     published = latest()
-    if (published["id"] != result["id"] or published["id"] == previous["id"]
+    if (published["id"] != result["id"] or published["id"] == previous["id"] or published.get("description") != description
             or any(published.get(key) != value for key, value in release.items())
             or runtime_settings(published) != settings):
         raise DeployError("Published version or its runtime configuration differs from the request. Inspect both versions.")

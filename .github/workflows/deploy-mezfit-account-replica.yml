@@ -11,6 +11,7 @@ permissions:
 concurrency:
   group: mezfit-yandex-web-gateway
   cancel-in-progress: false
+  queue: max
 
 jobs:
   apply:
@@ -68,69 +69,25 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           MEZFIT_ACCOUNT_REPLICATION_SECRET: ${{ secrets.MEZFIT_ACCOUNT_REPLICATION_SECRET }}
         run: python3 tools/yandex-infrastructure/deploy_account_replica.py
+      - name: Read managed browser media configuration
+        if: steps.current.outputs.release == 'true'
+        id: media_state
+        env:
+          YC_FOLDER_ID: ${{ vars.YC_FOLDER_ID }}
+          YC_IAM_TOKEN: ${{ steps.yc_iam.outputs.token }}
+          MEZFIT_MEDIA_DELEGATION_PUBLIC_KEY: ${{ vars.MEZFIT_MEDIA_DELEGATION_PUBLIC_KEY }}
+          VITE_DISCUSSION_BROWSER_MEDIA_ENABLED: ${{ vars.VITE_DISCUSSION_BROWSER_MEDIA_ENABLED }}
+        run: python3 tools/yandex-infrastructure/browser_discussion_media.py read
       - name: Verify live browser API contracts before publishing
         if: steps.current.outputs.release == 'true'
         env:
-          VITE_DISCUSSION_BROWSER_MEDIA_ENABLED: ${{ vars.VITE_DISCUSSION_BROWSER_MEDIA_ENABLED }}
+          VITE_DISCUSSION_BROWSER_MEDIA_ENABLED: ${{ steps.media_state.outputs.enabled }}
         run: python3 tools/yandex-infrastructure/smoke_browser_release.py
 
   publish:
     needs: apply
     if: needs.apply.outputs.release == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
+    uses: ./.github/workflows/publish-browser-spa.yml
     permissions:
       contents: read
       id-token: write
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: package-lock.json
-
-      - run: npm ci
-      - name: Build current SPA for Yandex
-        run: npm run build
-        env:
-          VITE_CLOUD_ASSIGNED_PROGRAMS_ENABLED: ${{ vars.VITE_CLOUD_ASSIGNED_PROGRAMS_ENABLED }}
-          VITE_CLOUD_PROGRAM_MANAGEMENT_ENABLED: ${{ vars.VITE_CLOUD_PROGRAM_MANAGEMENT_ENABLED }}
-          VITE_CLOUD_DISCUSSIONS_ENABLED: ${{ vars.VITE_CLOUD_DISCUSSIONS_ENABLED }}
-          VITE_YANDEX_MEDIA_FUNCTION_URL: ${{ vars.VITE_YANDEX_MEDIA_FUNCTION_URL }}
-          VITE_DISCUSSION_BROWSER_MEDIA_ENABLED: ${{ vars.VITE_DISCUSSION_BROWSER_MEDIA_ENABLED }}
-          VITE_DISCUSSION_PHOTO_SENDER_PREFIX_ENABLED: ${{ vars.VITE_DISCUSSION_PHOTO_SENDER_PREFIX_ENABLED }}
-          VITE_DISCUSSION_PHOTO_VARIANTS_ENABLED: ${{ vars.VITE_DISCUSSION_PHOTO_VARIANTS_ENABLED }}
-          VITE_DISCUSSION_VIDEO_VARIANTS_ENABLED: ${{ vars.VITE_DISCUSSION_VIDEO_VARIANTS_ENABLED }}
-          VITE_DISCUSSION_VIDEO_NOTE_VARIANTS_ENABLED: ${{ vars.VITE_DISCUSSION_VIDEO_NOTE_VARIANTS_ENABLED }}
-
-      - name: Check whether this commit is still the head of main
-        id: current
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          current=$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq '.commit.sha')
-          if [[ "$current" == "$GITHUB_SHA" ]]; then
-            echo "release=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "Main has advanced. This release is superseded."
-            echo "release=false" >> "$GITHUB_OUTPUT"
-          fi
-      - name: Acquire Yandex token using existing GitHub OIDC federation
-        if: steps.current.outputs.release == 'true'
-        id: yc_iam
-        uses: docker://ghcr.io/yc-actions/yc-iam-token-fed:1.0.0
-        with:
-          yc-sa-id: ${{ vars.YC_DEPLOY_SA_ID }}
-
-      - name: Upload and verify current SPA
-        if: steps.current.outputs.release == 'true'
-        env:
-          YC_FOLDER_ID: ${{ vars.YC_FOLDER_ID }}
-          YC_DEPLOY_SA_ID: ${{ vars.YC_DEPLOY_SA_ID }}
-          YC_IAM_TOKEN: ${{ steps.yc_iam.outputs.token }}
-        run: python3 tools/yandex-infrastructure/publish_spa.py

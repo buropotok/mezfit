@@ -26,8 +26,9 @@ on:
 
 # Serialize against the existing production workflow; no GitHub Environment is created.
 concurrency:
-  group: mezfit-production-deploy
+  group: mezfit-yandex-web-gateway
   cancel-in-progress: false
+  queue: max
 
 jobs:
   bootstrap:
@@ -127,7 +128,7 @@ jobs:
         if: inputs.operation == 'apply'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: npx wrangler deploy --secrets-file "$WORKER_SECRETS_FILE"
+        run: npx wrangler deploy --keep-vars --secrets-file "$WORKER_SECRETS_FILE"
 
       - name: Remove staged credentials from runner
         if: always()

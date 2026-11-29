@@ -38,6 +38,7 @@ permissions:
 concurrency:
   group: mezfit-yandex-web-gateway
   cancel-in-progress: false
+  queue: max
 
 jobs:
   browser-login:

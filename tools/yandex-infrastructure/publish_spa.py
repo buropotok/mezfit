@@ -14,7 +14,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 from urllib.request import Request, urlopen, build_opener
 
-from web_hosting import NoRedirect, WebHostingError, bucket_name, inspect, request_json
+from web_hosting import NoRedirect, WebHostingError, bucket_name, inspect, request_json, verified_gateway_domains
 
 STORAGE_OBJECTS = "https://storage.yandexcloud.net"
 
@@ -82,6 +82,28 @@ def publish(directory, bucket, iam_token, upload, *, commit=None):
     return index_content
 
 
+def verify_built_media_state(index, enabled):
+    if enabled not in ("true", "false"):
+        raise WebHostingError("Missing managed browser media release state.")
+    expected = f'<meta name="mezfit-browser-discussion-media" content="{enabled}">'.encode("ascii")
+    entries = re.findall(rb'<script\b[^>]*\bsrc="(/assets/[A-Za-z0-9_.-]+\.js)"', index)
+    if index.count(expected) != 1 or len(entries) != 1:
+        raise WebHostingError("Built SPA does not prove the requested browser media flag and entry asset.")
+    return entries[0].decode("ascii")
+
+
+def read_release(opener, origin, path, expected):
+    try:
+        request = Request(origin + path, headers={"Cache-Control": "no-cache", "Accept-Encoding": "identity"})
+        with opener.open(request, timeout=30) as response:
+            served = response.read(len(expected) + 1)
+    except (URLError, OSError) as exc:
+        status = exc.code if isinstance(exc, HTTPError) else type(exc).__name__
+        raise WebHostingError(f"SPA readback failed on {origin}: {status}.") from None
+    if served != expected:
+        raise WebHostingError(f"Gateway did not serve the exact published SPA asset on {origin}.")
+
+
 def main():
     folder = os.environ.get("YC_FOLDER_ID", "")
     token = os.environ.get("YC_IAM_TOKEN", "")
@@ -116,17 +138,20 @@ def main():
         except (URLError, OSError):
             raise WebHostingError(f"Object {key}: upload failed; re-run to overwrite safely.") from None
 
+    flag = os.environ.get("VITE_DISCUSSION_BROWSER_MEDIA_ENABLED", "")
+    entry = verify_built_media_state(Path("dist/index.html").read_bytes(), flag)
+    entry_contents = Path("dist", entry.lstrip("/")).read_bytes()
+    if not entry_contents:
+        raise WebHostingError("Built browser SPA entry is empty.")
+    domains = verified_gateway_domains(gateway, folder, api)
+    if "mezfit.online" not in domains:
+        raise WebHostingError("The primary browser publication domain is not attached.")
     expected = publish("dist", bucket_name(folder), token, upload, commit=commit)
-    try:
-        request = Request(f"https://mezfit.online/?release={commit}", headers={"Cache-Control": "no-cache"})
-        with opener.open(request, timeout=20) as response:
-            served = response.read(len(expected) + 1)
-    except (URLError, OSError) as exc:
-        status = exc.code if isinstance(exc, HTTPError) else type(exc).__name__
-        raise WebHostingError(f"SPA readback failed: {status}.") from None
-    if served != expected:
-        raise WebHostingError("Gateway did not serve the exact index.html for this main commit.")
-    print(f"Verified SPA release {commit} on mezfit.online.")
+    for host in sorted(domains):
+        origin = "https://" + host
+        read_release(opener, origin, f"/?release={commit}", expected)
+        read_release(opener, origin, entry, entry_contents)
+        print(f"Verified SPA release {commit} on {host} with browser media {flag}.")
 
 
 if __name__ == "__main__":

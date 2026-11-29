@@ -12,8 +12,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: publish-browser-exercise-media
+  group: mezfit-yandex-web-gateway
   cancel-in-progress: false
+  queue: max
 
 jobs:
   publish:

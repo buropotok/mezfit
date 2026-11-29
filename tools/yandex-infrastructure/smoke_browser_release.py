@@ -11,9 +11,9 @@ from web_hosting import NoRedirect, WebHostingError
 ORIGIN = "https://mezfit.online"
 
 
-def expect_contract(opener, path, status, value, *, post=False):
-    request = Request(ORIGIN + path, method="POST" if post else "GET", data=b"{}" if post else None,
-                      headers={"Origin": ORIGIN, "Content-Type": "application/json"})
+def expect_contract(opener, path, status, value, *, post=False, origin=ORIGIN, request_origin=None):
+    request = Request(origin + path, method="POST" if post else "GET", data=b"{}" if post else None,
+                      headers={"Origin": request_origin or origin, "Content-Type": "application/json"})
     try:
         try:
             response = opener.open(request, timeout=20)
@@ -46,6 +46,8 @@ def main():
     if os.environ.get("VITE_DISCUSSION_BROWSER_MEDIA_ENABLED") == "true":
         expect_contract(opener, "/api/discussion-media/browser", 401,
                         {"error": {"code": "UNAUTHORIZED", "message": "Browser authentication required"}}, post=True)
+    elif os.environ.get("BROWSER_MEDIA_ROLLBACK") == "true":
+        expect_contract(opener, "/api/discussion-media/browser", 503, {"error": "backend_not_migrated"}, post=True)
 
 
 if __name__ == "__main__":

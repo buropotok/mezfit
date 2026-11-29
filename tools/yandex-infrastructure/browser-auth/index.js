@@ -753,6 +753,21 @@ function tokenExchangeFailure(stage, status = null) {
   return tokenError(502, code, 'Cloud authentication failed');
 }
 
+function mediaDelegationKey(privateKey) {
+  const key = createPrivateKey({ key: Buffer.from(privateKey, 'base64url'), format: 'der', type: 'pkcs8' });
+  if (key.asymmetricKeyType !== 'ec' || key.asymmetricKeyDetails?.namedCurve !== 'prime256v1') {
+    throw new Error('MEDIA_KEY_INVALID');
+  }
+  return key;
+}
+
+function signMediaDelegation(privateKey, claims) {
+  const key = mediaDelegationKey(privateKey);
+  const payload = base64url(JSON.stringify(claims));
+  const signature = base64url(sign('sha256', Buffer.from(payload), { key, dsaEncoding: 'ieee-p1363' }));
+  return { payload, signature };
+}
+
 /** The same verified session and subject used for Dexie token exchange.
  * The upstream receives only a server-signed, operation-specific proof, never
  * the cookie, the session signing key, or any supplied actor identity.
@@ -806,16 +821,10 @@ async function discussionMedia(event, config, host) {
   };
   let response;
   try {
-    const key = createPrivateKey({ key: Buffer.from(privateKey, 'base64url'), format: 'der', type: 'pkcs8' });
-    if (key.asymmetricKeyType !== 'ec' || key.asymmetricKeyDetails?.namedCurve !== 'prime256v1') {
-      throw new Error('MEDIA_KEY_INVALID');
-    }
-    const payload = base64url(JSON.stringify(claims));
-    const signature = base64url(sign('sha256', Buffer.from(payload), { key, dsaEncoding: 'ieee-p1363' }));
     response = await fetch(upstream, {
       method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15000),
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({ delegation: { payload, signature } }),
+      body: JSON.stringify({ delegation: signMediaDelegation(privateKey, claims) }),
     });
   } catch {
     return tokenError(503, 'MEDIA_UNAVAILABLE', 'Media service unavailable');
@@ -1122,3 +1131,6 @@ async function handler(event, context) {
 exports.handler = handler;
 exports._test = { signed, verified, checkOrigin, readCookies,
   configuration, authenticateIdToken, session, start, callback, parameters, handleBrowserRequest };
+
+exports.mediaDelegationKey = mediaDelegationKey;
+exports.signMediaDelegation = signMediaDelegation;
