@@ -27,7 +27,7 @@ def source_rows(revision):
         ident, path = row["id"], row["gif_url"]
         if (not isinstance(ident, str) or not re.fullmatch(r"[0-9]{4}", ident)
                 or ident in result or not isinstance(path, str)
-                or not re.fullmatch(r"[a-zA-Z0-9_./ -]+\.gif", path)
+                or not re.fullmatch(r"videos/[a-zA-Z0-9_. -]+\.gif", path)
                 or any(part in ("", ".", "..") for part in path.split("/"))):
             raise RuntimeError("Invalid Base 1 media identity")
         result[ident] = path
