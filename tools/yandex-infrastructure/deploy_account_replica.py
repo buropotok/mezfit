@@ -24,6 +24,7 @@ from deploy_browser_auth import (
 from password_cutover import close_legacy_password_registration
 from web_hosting import (
     ACCOUNT_REPLICA_PATH, ACCOUNT_REPLICA_TAG, DEXIE_TOKEN_PATH, DEXIE_TOKEN_TAG, FUNCTIONS, GATEWAYS, PASSWORD_LOGIN_PATH, PASSWORD_REGISTER_PATH,
+    DISCUSSION_MEDIA_PATH, DISCUSSION_MEDIA_TAG, browser_discussion_media_route,
     LOGIN_URL_PATH, LOGIN_URL_TAG, NAME_ACCOUNT_REPLICA_FUNCTION, NAME_BROWSER_AUTH_FUNCTION,
     NAME_GATEWAY, OPERATIONS, WebHostingError, NoRedirect, account_replica_route, await_operation, bucket_name,
     browser_login_url_route, browser_password_login_route, checked_gateway_spec, choose, normalize_gateway_readback, paged_list, resource_id, verified_gateway_domains,
@@ -411,6 +412,8 @@ def activate_browser_identity(api, folder, gateway, spec, deploy_sa, browser_sa,
         raise WebHostingError("Existing active browser auth function is required.")
     function_id = browser["id"]
     tags = [BROWSER_AUTH_TAG, DEXIE_TOKEN_TAG]
+    if spec["paths"].get(DISCUSSION_MEDIA_PATH) == browser_discussion_media_route(function_id, deploy_sa):
+        tags.append(DISCUSSION_MEDIA_TAG)
     if spec["paths"].get(LOGIN_URL_PATH) == browser_login_url_route(function_id, deploy_sa):
         tags.append(LOGIN_URL_TAG)
 
