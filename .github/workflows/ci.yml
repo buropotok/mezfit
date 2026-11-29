@@ -32,6 +32,12 @@ jobs:
       - run: npm test -- --maxWorkers=4
       - run: npm run typecheck
       - run: npm run build
+        env:
+          VITE_DISCUSSION_BROWSER_MEDIA_ENABLED: 'false'
+      - name: Verify the browser publication contract against the actual build
+        env:
+          VITE_DISCUSSION_BROWSER_MEDIA_ENABLED: 'false'
+        run: python3 tools/yandex-infrastructure/publish_spa.py --check-build
 
   account-replica-ydb:
     runs-on: ubuntu-latest
