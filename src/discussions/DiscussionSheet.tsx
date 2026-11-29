@@ -1,3 +1,4 @@
+import { discussionMediaAvailableForSession } from '../media/discussionMediaAvailability';
 import { useCloudConnections } from '../data/cloud/CloudConnectionsProvider';
 import { Fragment, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ChangeEvent, type CSSProperties, type ReactNode } from 'react';
 import { Button, Messages, MessagesTitle, Toast } from 'konsta/react';
@@ -70,13 +71,13 @@ export interface DiscussionSheetProps extends DiscussionTarget {
   renderAttachment?: (message: DiscussionMessageView) => ReactNode;
 }
 
-function galleryMediaSource(attachment: MessageAttachment, accountId: string, thumbnail = false): DiscussionMediaSource | null {
+function galleryMediaSource(attachment: MessageAttachment, accountId: string, thumbnail = false, browserSession = false): DiscussionMediaSource | null {
   const { mediaType, durationSeconds } = attachment;
   const { storageKey, mimeType, sizeBytes } = thumbnail && mediaType === 'photo' && attachment.preview ? attachment.preview : attachment;
   const src = storageKey && directMediaUrl(storageKey);
   if (!storageKey || !src || mediaType === 'voice' || mediaType === 'video-note') return null;
   const readIdentity = {
-    accountId, realmId: attachment.realmId, messageId: attachment.messageId, attachmentId: attachment.id,
+    accountId, browserSession, realmId: attachment.realmId, messageId: attachment.messageId, attachmentId: attachment.id,
   };
   const preview = (mediaType === 'video' || !thumbnail) && attachment.preview;
   const previewSrc = preview && directMediaUrl(preview.storageKey);
@@ -142,8 +143,10 @@ function OpenDiscussion({ repository, threadId, anchor, focusMessageId, onClose,
   const readOnly = Boolean(state.deletion);
   const draft = useDiscussionDraft(repository, threadId);
   const browserSession = useCloudConnections()?.browserSession;
-  const supportsMedia = !browserSession && repository.supportsMedia;
-  const media = useDiscussionMedia(repository, draft, !readOnly && !browserSession);
+  const sessionMedia = discussionMediaAvailableForSession(browserSession);
+  const browserMedia = Boolean(browserSession && sessionMedia);
+  const supportsMedia = sessionMedia && repository.supportsMedia;
+  const media = useDiscussionMedia(repository, draft, !readOnly && Boolean(supportsMedia), browserMedia);
   const sendRecordedVideo = useEffectEvent((file: File) => {
     void media.choose(file, { sendToThread: threadId });
   });
@@ -230,7 +233,7 @@ function OpenDiscussion({ repository, threadId, anchor, focusMessageId, onClose,
     ? media.preview : undefined) ?? pendingLocalVideo?.preview;
   const viewer: DiscussionMediaSource | null = localVideoUrl
     ? { src: localVideoUrl, type: 'video' }
-    : viewedAttachment ? galleryMediaSource(viewedAttachment, repository.actorUserId)
+    : viewedAttachment ? galleryMediaSource(viewedAttachment, repository.actorUserId, false, browserMedia)
       : viewedMessage?.deleted ? null : viewing?.source ?? null;
   const previewVideoUrl = previewing && media.selection?.metadata.mediaType === 'video' ? media.preview : undefined;
   const fullscreenUrl = viewer?.src ?? previewVideoUrl;
@@ -260,7 +263,7 @@ function OpenDiscussion({ repository, threadId, anchor, focusMessageId, onClose,
   const [busy, setBusy] = useState(false);
   const [mediaMode, setMediaMode] = useState<'microphone' | 'camera'>('microphone');
   const canCompose = !readOnly && !cameraOpen && !busy && !mediaBusy && !outgoing && draft.ready && Boolean(state.title) && !state.error;
-  const actionMode = lockedRecording || editId !== null || mediaPresent || browserSession || Boolean(text.trim()) ? 'send' : mediaMode;
+  const actionMode = lockedRecording || editId !== null || mediaPresent || !sessionMedia || Boolean(text.trim()) ? 'send' : mediaMode;
   const [syncState, setSyncState] = useState<DiscussionSyncState | null>(null);
   const [receipts, setReceipts] = useState<DiscussionReceiptSnapshot>({ confirmedIds: [], recipientReadThrough: [] });
   const [receiptError, setReceiptError] = useState(false);
@@ -576,7 +579,7 @@ function OpenDiscussion({ repository, threadId, anchor, focusMessageId, onClose,
     if (!alive.current || request !== viewerRequest.current) return;
     const attachment = original && !original.deleted && original.attachments?.find(item =>
       item.id === position.attachmentId && item.mediaType === 'video');
-    const source = attachment && galleryMediaSource(attachment, repository.actorUserId);
+    const source = attachment && galleryMediaSource(attachment, repository.actorUserId, false, browserMedia);
     if (!source || !original) { setError('Исходное видео недоступно'); return; }
     setFullscreenSource(null);
     setViewing({ messageId, attachmentId: position.attachmentId, startAt: position.seconds, source, original });
@@ -663,7 +666,7 @@ function OpenDiscussion({ repository, threadId, anchor, focusMessageId, onClose,
         : attachment.mediaType === 'voice' ? 'голосовое'
           : attachment.mediaType === 'video-note' ? 'видеокружок' : 'видео';
       return [saveItem(attachment.id, { url, mediaType: attachment.mediaType,
-        cache: { accountId: repository.actorUserId, storageKey, mimeType, sizeBytes,
+        cache: { accountId: repository.actorUserId, browserSession: browserMedia, storageKey, mimeType, sizeBytes,
           realmId: attachment.realmId, messageId: attachment.messageId, attachmentId: attachment.id } },
         list.length > 1 ? `Сохранить ${kind} ${index + 1}` : 'Сохранить')];
     }),
@@ -831,13 +834,13 @@ function OpenDiscussion({ repository, threadId, anchor, focusMessageId, onClose,
                     const src = directMediaUrl(storageKey);
                     return src && <DiscussionVoice key={attachment.id} src={src} waveform={waveform ?? []}
                       durationMs={(durationSeconds ?? 0) * 1000} meta={meta} onMenu={onMenu}
-                      cache={{ accountId: repository.actorUserId, storageKey, mimeType, sizeBytes,
+                      cache={{ accountId: repository.actorUserId, browserSession: browserMedia, storageKey, mimeType, sizeBytes,
                          realmId: attachment.realmId, messageId: attachment.messageId, attachmentId: attachment.id }} />;
                   }
                   if (attachment.mediaType === 'video-note' && attachment.storageKey) {
                     const { storageKey, mimeType, sizeBytes, durationSeconds } = attachment;
                     const src = directMediaUrl(storageKey);
-                    const readIdentity = { accountId: repository.actorUserId, realmId: attachment.realmId,
+                    const readIdentity = { accountId: repository.actorUserId, browserSession: browserMedia, realmId: attachment.realmId,
                       messageId: attachment.messageId, attachmentId: attachment.id };
                     const preview = attachment.preview;
                     const poster = preview && directMediaUrl(preview.storageKey);
@@ -846,7 +849,7 @@ function OpenDiscussion({ repository, threadId, anchor, focusMessageId, onClose,
                       meta={meta} onMenu={onMenu} cache={{ ...readIdentity, storageKey, mimeType, sizeBytes }}
                       preview={preview && poster ? { src: poster, cache: { ...readIdentity, ...preview } } : undefined} />;
                   }
-                  const source = galleryMediaSource(attachment, repository.actorUserId, true);
+                  const source = galleryMediaSource(attachment, repository.actorUserId, true, browserMedia);
                   return source && <DiscussionMedia key={attachment.id} {...source} mode="thumbnail"
                     onOpen={() => { closeMenu(); openViewer(message.id, attachment.id); }}
                     onMenu={onMenu} meta={meta} />;
@@ -1004,7 +1007,7 @@ function OpenDiscussion({ repository, threadId, anchor, focusMessageId, onClose,
       <input type="file" hidden multiple ref={photoPicker} accept={DISCUSSION_MEDIA_ACCEPT.split(',').filter(type => type.startsWith('image/')).join(',')}
         onChange={pickPhotos} />
     </>}
-    {browserSession && <Text variant="caption" tone="muted">Вложения доступны через Telegram.</Text>}
+    {browserSession && !sessionMedia && <Text variant="caption" tone="muted">Вложения доступны через Telegram.</Text>}
     <div className="discussion-composer" ref={composer} inert={Boolean(viewer || annotation) || cameraOpen || mediaFullscreen} data-previewing={previewing || undefined}>
       <GlassSurface ref={addSurface} className="discussion-composer__button discussion-composer__button--add" {...material}
         shape="capsule" wrapContent={false} style={{ visibility: !voiceComposer && attachmentsPresented ? 'hidden' : undefined }}>
