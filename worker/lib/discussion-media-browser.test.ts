@@ -77,7 +77,7 @@ describe('browser delegation to discussion R2', () => {
     const message = { id: messageId, realmId, threadId, owner: actorId, authorUserId: actorId };
     const attachment = { id: attachmentId, realmId, messageId, owner: actorId, authorUserId: actorId,
       storageKey: f.storageKey, mimeType: 'audio/ogg', sizeBytes: 6, uploadState: 'ready' };
-    let members = pair.members;
+    let members: unknown[] = pair.members;
     const upstream = vi.fn<typeof fetch>(async url => {
       const path = new URL(String(url)).pathname;
       if (path === '/token') return Response.json({ type: 'tokens', accessToken: 'reader-token' });
