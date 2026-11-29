@@ -3,6 +3,7 @@ import { APP_ERROR_CODES, withErrorCode } from '../../shared/app-error-codes';
 import { DISCUSSION_MEDIA_KEY_PATTERN, discussionMediaSenderPrefix } from '../../shared/discussion-media-limits';
 import { reportVideoRecordingFailure } from '../video-note/video-recording-diagnostics';
 import { MediaUploadError, validateDirectMedia } from '../media/directMediaUpload';
+import { discussionMediaUploadMatchesSession } from '../media/discussionMediaAvailability';
 import { uploadMirroredDiscussionMedia, acceptMediaReplica, resumeMediaReplicaUploads } from '../media/dualMediaUpload';
 import { discardUnpublishedDiscussionPhoto, readDiscussionMedia, storeDiscussionMedia, storeDiscussionPhoto } from '../media/discussionMediaCache';
 import { prepareDiscussionVideoPair } from '../media/discussionVideoPreparation';
@@ -467,6 +468,9 @@ export function useDiscussionMedia(repository: DiscussionPort, draft: ReturnType
         if (active.current === controller) { setSelection(undefined); setOutgoing(undefined); setPhase('idle'); }
         return;
       }
+      if (!discussionMediaUploadMatchesSession(selected.metadata.storageKey, selected.metadata.mimeType, browserSession)) {
+        throw new MediaUploadError('SIGNER_AUTH');
+      }
       const result = await uploadMirroredDiscussionMedia(selected.file, {
         accountId: repository.actorUserId, signal: controller.signal, retryKey: selected.metadata.storageKey,
         ...(browserSession ? { browserSession: true } : {}),
@@ -500,7 +504,13 @@ export function useDiscussionMedia(repository: DiscussionPort, draft: ReturnType
         }
         resume.current = () => { retryPending(message.id); };
       }
-      const errorText = describeSendError(reason, savingFile, controller.signal.aborted, browserSession);
+      const mismatchedSession = reason instanceof MediaUploadError && reason.code === 'SIGNER_AUTH'
+        && !discussionMediaUploadMatchesSession(selected.metadata.storageKey, selected.metadata.mimeType, browserSession);
+      const errorText = mismatchedSession
+        ? (browserSession ? 'Для повтора отправки этого вложения откройте Mezfit в Telegram.'
+          : 'Для повтора отправки этого вложения откройте Mezfit в браузере.')
+          + ' Или удалите вложение и добавьте его заново. (Код 6)'
+        : describeSendError(reason, savingFile, controller.signal.aborted, browserSession);
       const failureCode = sendFailureCode(reason, savingFile, controller.signal.aborted);
       if (failureCode !== APP_ERROR_CODES.MEDIA_SEND_CANCELLED) {
         reportVideoRecordingFailure(failureCode, 'media', {
