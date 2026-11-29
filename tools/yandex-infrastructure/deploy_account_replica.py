@@ -39,6 +39,9 @@ SOURCE = Path(__file__).with_name("account-replica")
 FILES = ("index.py", "replica_store.py", "requirements.txt", "schema.yql")
 SECRET_ENV = "MEZFIT_ACCOUNT_REPLICATION_SECRET"
 SECRET_KEY = "replication_secret"
+BROWSER_FINGERPRINT = "MezFit browser OIDC code SHA256:"
+LEGACY_IDENTITY_TAG = re.compile(r"identity-[0-2]-[0-9a-f]{20}")
+BROWSER_VERSION_OPTIONS = ("connectivity", "logOptions", "concurrency", "metadataOptions", "storageMounts", "mounts")
 MEMORY = str(256 * 1024 * 1024)
 TIMEOUT = "28s"
 
@@ -308,6 +311,39 @@ def verify_unsigned_post(opener, gateway, folder, api):
     raise WebHostingError("Account replica Gateway did not reject the unsigned POST.")
 
 
+def remove_legacy_identity_tags(api, function_id, versions):
+    removed = set()
+    for version in versions:
+        version_id = version.get("id")
+        if (version.get("functionId") != function_id or not resource_id(version_id)
+                or not re.fullmatch(re.escape(BROWSER_FINGERPRINT) + r"[0-9a-f]{64}",
+                                    version.get("description") or "")):
+            continue
+        for tag in tuple(version.get("tags", [])):
+            if not LEGACY_IDENTITY_TAG.fullmatch(tag):
+                continue
+            label = f"Remove obsolete browser deployment tag {tag}"
+            await_operation(api, api(f"{VERSIONS}/{version_id}:removeTag", label, {"tag": tag}), label)
+            removed.add(tag)
+    if not removed:
+        return versions
+
+    remaining = function_version_list(api, function_id)
+    if any(removed.intersection(version.get("tags", [])) for version in remaining):
+        raise WebHostingError("Obsolete browser deployment tag removal failed readback.")
+    print(f"Removed {len(removed)} obsolete browser deployment tags.", flush=True)
+    return remaining
+
+
+def matches_browser_version(version, fields):
+    return (
+        resource_id(version.get("id"))
+        and version.get("status") == "ACTIVE"
+        and all(version.get(key) == value for key, value in fields.items())
+        and all(not version.get(key) for key in BROWSER_VERSION_OPTIONS if key not in fields)
+    )
+
+
 def activate_browser_identity(api, folder, gateway, spec, deploy_sa, browser_sa, endpoint, database_path):
     browser = find(api, FUNCTIONS, folder, "functions", NAME_BROWSER_AUTH_FUNCTION)
     if not browser or browser.get("status") != "ACTIVE" or not resource_id(browser.get("id")):
@@ -372,12 +408,13 @@ def activate_browser_identity(api, folder, gateway, spec, deploy_sa, browser_sa,
     password_enabled = os.environ.get("MEZFIT_PASSWORD_AUTH_ENABLED", "") or "false"
     if password_enabled not in {"true", "false"}:
         raise WebHostingError("MEZFIT_PASSWORD_AUTH_ENABLED must be true or false.")
+    versions = remove_legacy_identity_tags(api, function_id, initial)
     for tag, current in serving.items():
         if (not current or not resource_id(current.get("id")) or current.get("status") != "ACTIVE"
                 or current.get("runtime") != "nodejs22" or current.get("entrypoint") != "index.handler"
                 or current.get("functionId") != function_id or current.get("serviceAccountId") != browser_sa
                 or not isinstance(current.get("description"), str)
-                or not current["description"].startswith("MezFit browser OIDC code SHA256:")
+                or not current["description"].startswith(BROWSER_FINGERPRINT)
                 or not isinstance(current.get("environment"), dict)
                 or not isinstance(current.get("resources"), dict) or not isinstance(current.get("secrets"), list)
                 or not isinstance(current.get("executionTimeout"), str)):
@@ -391,23 +428,20 @@ def activate_browser_identity(api, folder, gateway, spec, deploy_sa, browser_sa,
         fields = {key: current[key] for key in ("functionId", "runtime", "entrypoint", "resources",
                                                 "executionTimeout", "serviceAccountId", "secrets")}
         # Preserve version-level settings that may differ between the serving tags.
-        fields.update({key: current[key] for key in ("connectivity", "logOptions", "concurrency",
-                                                     "metadataOptions", "storageMounts", "mounts") if current.get(key)})
+        fields.update({key: current[key] for key in BROWSER_VERSION_OPTIONS if current.get(key)})
         fields.update(environment=environment, description=fingerprint)
-        version_config = json.dumps(fields, sort_keys=True, separators=(",", ":")).encode("utf-8")
-        digest = hashlib.sha256(content + version_config).hexdigest()[:20]
-        candidate_tag = f"identity-{tags.index(tag)}-{digest}"
-        candidate = select_tagged_version(function_version_list(api, function_id), candidate_tag)
+        # The source fingerprint and version settings let a retry reuse the
+        # prepared version without consuming another tag on the function.
+        candidate = next((version for version in versions if matches_browser_version(version, fields)), None)
         if not candidate:
             label = f"Publish verified browser identity candidate for {tag}"
             published = await_operation(api, api(VERSIONS, label, {
-                **fields, "content": base64.b64encode(content).decode("ascii"), "tag": [candidate_tag],
+                **fields, "content": base64.b64encode(content).decode("ascii"), "tag": [],
             }), label)
-            candidate = select_tagged_version(function_version_list(api, function_id), candidate_tag)
-            if not candidate or candidate.get("id") != published.get("id"):
+            versions = function_version_list(api, function_id)
+            candidate = next((version for version in versions if version.get("id") == published.get("id")), None)
+            if not candidate or not matches_browser_version(candidate, fields):
                 raise WebHostingError(f"Browser candidate failed readback for {tag}.")
-        if candidate.get("status") != "ACTIVE" or any(candidate.get(k) != v for k, v in fields.items()):
-            raise WebHostingError(f"Browser candidate differs from the requested version for {tag}.")
         candidates[tag] = candidate
 
     fresh_gateway, fresh_spec = gateway_state(api, folder)

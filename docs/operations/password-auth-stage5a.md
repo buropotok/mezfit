@@ -72,6 +72,9 @@ cookie `__Host-mz_browser_session` с текущим сроком до 400 дн�
    push в `main`, который затрагивает пути этого workflow, например
    `tools/yandex-infrastructure/browser-auth/index.js`. Этот workflow
    обновляет обслуживающие теги `browser-login` и `browser-dexie-tokens`.
+   Перед публикацией workflow снимает старые служебные теги `identity-*`
+   со своей функции Browser Auth. Новые версии подготавливаются без этих тегов.
+   Версии для отката сохраняются, а их ID выводятся в лог при переключении.
    После обоих деплоев опубликуйте SPA через
    [Publish MezFit SPA to Yandex](https://github.com/buropotok/mezfit/actions/workflows/publish-yandex-spa.yml)
    с веткой `main` и текущим параметром `confirm=PUBLISH_MEZFIT_WEB`.
