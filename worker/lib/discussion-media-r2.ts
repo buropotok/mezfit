@@ -1,6 +1,7 @@
 import { DISCUSSION_MEDIA_KEY_PATTERN, discussionMediaSenderPrefix, discussionMediaObjectSizeLimit } from '../../shared/discussion-media-limits';
 import { cloudIdForVerifiedTelegram } from './password-credentials';
 import { TelegramAuthError, validateTelegramInitData } from './telegram';
+import { verifyDiscussionMediaDelegation } from './discussion-media-delegation';
 import { authorizeDiscussionR2Read, validDiscussionR2ReadIdentity, type DiscussionMediaReadEnv } from './discussion-media-read-auth';
 
 /** Dedicated private discussion-media bucket, provisioned by Cloudflare bootstrap. */
@@ -15,6 +16,7 @@ export interface DiscussionR2MediaEnv extends DiscussionMediaReadEnv {
   R2_ACCOUNT_ID?: string;
   R2_MEDIA_ACCESS_KEY_ID?: string;
   R2_MEDIA_SECRET_ACCESS_KEY?: string;
+  MEZFIT_MEDIA_DELEGATION_PUBLIC_KEY?: string;
 }
 
 function jsonError(status: number, code: string): Response {
@@ -51,16 +53,16 @@ export interface R2MediaRequest {
   sizeBytes: number;
 }
 
-function parseMediaRequest(raw: unknown): R2MediaRequest | null {
+function parseMediaRequest(raw: unknown, delegated = false): R2MediaRequest | null {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null;
   const input = raw as Record<string, unknown>;
-  if (typeof input.initData !== 'string' || input.initData.length > 4096
+  if ((!delegated && (typeof input.initData !== 'string' || input.initData.length > 4096))
     || typeof input.storageKey !== 'string'
     || typeof input.contentType !== 'string'
     || typeof input.sizeBytes !== 'number' || !Number.isSafeInteger(input.sizeBytes)
     || input.sizeBytes < 1 || input.sizeBytes > discussionMediaObjectSizeLimit(input.storageKey, input.contentType)) return null;
   return {
-    initData: input.initData, storageKey: input.storageKey,
+    initData: typeof input.initData === 'string' ? input.initData : '', storageKey: input.storageKey,
     contentType: input.contentType, sizeBytes: input.sizeBytes,
   };
 }
@@ -155,19 +157,35 @@ export async function handleDiscussionR2MediaRoute(request: Request, env: Discus
   } catch {
     return jsonError(400, 'INVALID_JSON');
   }
-  const input = parseMediaRequest(raw);
+  const delegated = typeof raw === 'object' && raw !== null && 'delegation' in raw;
+  let actorId: string | null;
+  let signedAt: Date | undefined;
+  if (delegated) {
+    if (request.headers.has('Origin') || Object.keys(raw).length !== 1) return jsonError(403, 'MEDIA_FORBIDDEN');
+    const proof = await verifyDiscussionMediaDelegation(
+      raw.delegation, env.MEZFIT_MEDIA_DELEGATION_PUBLIC_KEY, 'r2-' + path.split('/').at(-1),
+    );
+    if (!proof) return jsonError(401, 'UNAUTHORIZED');
+    actorId = proof.actorId;
+    signedAt = new Date(proof.issuedAt * 1000);
+    raw = proof;
+  } else {
+    actorId = null;
+  }
+  const input = parseMediaRequest(raw, delegated);
   if (!input || (path.endsWith('/read') && !validDiscussionR2ReadIdentity(raw))) {
     return jsonError(400, 'INVALID_MEDIA_REQUEST');
   }
-  let telegramId: number;
-  try {
-    telegramId = (await validateTelegramInitData(input.initData, env.TELEGRAM_BOT_TOKEN)).user.id;
-  } catch (error) {
-    if (error instanceof TelegramAuthError) return jsonError(401, 'UNAUTHORIZED');
-    throw error;
+  if (!delegated) {
+    let telegramId: number;
+    try {
+      telegramId = (await validateTelegramInitData(input.initData, env.TELEGRAM_BOT_TOKEN)).user.id;
+    } catch (error) {
+      if (error instanceof TelegramAuthError) return jsonError(401, 'UNAUTHORIZED');
+      throw error;
+    }
+    actorId = await cloudIdForVerifiedTelegram(env.DB_BINDING, telegramId).catch(() => null);
   }
-
-  const actorId = await cloudIdForVerifiedTelegram(env.DB_BINDING, telegramId).catch(() => null);
   if (!actorId) return jsonError(503, 'MEDIA_AUTHORIZATION_UNAVAILABLE');
 
   if (path.endsWith('/read')) {
@@ -192,12 +210,12 @@ export async function handleDiscussionR2MediaRoute(request: Request, env: Discus
     }
     return Response.json(await signDiscussionR2Get(input.storageKey, {
       R2_ACCOUNT_ID: accountId, R2_MEDIA_ACCESS_KEY_ID: accessKeyId, R2_MEDIA_SECRET_ACCESS_KEY: secretAccessKey,
-    }), { headers: { 'Cache-Control': 'no-store' } });
+    }, signedAt), { headers: { 'Cache-Control': 'no-store' } });
   }
 
   const [, senderPrefix, variant] = DISCUSSION_MEDIA_KEY_PATTERN.exec(input.storageKey) ?? [];
-  if (senderPrefix && ((!variant && !input.contentType.startsWith('image/'))
-    || senderPrefix !== await discussionMediaSenderPrefix(actorId))) {
+  if ((delegated && !senderPrefix) || (senderPrefix && ((!delegated && !variant && !input.contentType.startsWith('image/'))
+    || senderPrefix !== await discussionMediaSenderPrefix(actorId)))) {
     return jsonError(403, 'MEDIA_FORBIDDEN');
   }
   if (path.endsWith('/verify')) {
@@ -219,6 +237,6 @@ export async function handleDiscussionR2MediaRoute(request: Request, env: Discus
     R2_ACCOUNT_ID: accountId,
     R2_MEDIA_ACCESS_KEY_ID: accessKeyId,
     R2_MEDIA_SECRET_ACCESS_KEY: secretAccessKey,
-  });
+  }, signedAt);
   return Response.json(signed, { headers: { 'Cache-Control': 'no-store' } });
 }
