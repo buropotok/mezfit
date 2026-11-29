@@ -1,3 +1,4 @@
+import { discussionMediaAvailableForSession } from '../media/discussionMediaAvailability';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from 'konsta/react';
 import { createPortal } from 'react-dom';
@@ -99,10 +100,11 @@ export function useEntityDiscussions(target: EntityDiscussionTarget | null,
     return () => onNavigationContextChange(null);
   }, [draftPromptOpen, options?.draftGuard?.kind, onNavigationContextChange, sourceNavigation, closeDraftPrompt]);
   const canOpen = Boolean(enabled && cloud && target && onNavigationContextChange);
-  const canRecordVideo = canOpen && !cloud?.browserSession && Boolean(repository?.supportsMedia);
+  const sessionMedia = discussionMediaAvailableForSession(cloud?.browserSession);
+  const canRecordVideo = canOpen && sessionMedia && Boolean(repository?.supportsMedia);
   const openTarget: OpenEntityDiscussion = (nextTarget, action) => {
     if (action === 'record-video'
-      && (cloud?.browserSession || options?.isTargetAvailable?.(nextTarget) === false)) return;
+      && (!sessionMedia || options?.isTargetAvailable?.(nextTarget) === false)) return;
     if (!enabled || !cloud || !onNavigationContextChange) return;
     if (options?.draftGuard) { setDraftPromptOpen(true); return; }
     setOpened({ target: nextTarget, parent: sourceNavigation, account, recording: action === 'record-video' });
