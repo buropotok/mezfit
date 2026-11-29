@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Button, Text } from '../ui';
 import { runBrowserCloudAuthProbe } from './cloudAuthProbe';
 
-export function BrowserDexieDiagnostic({ telegramUserId, disabled }: { telegramUserId: string; disabled: boolean }) {
+export function BrowserDexieDiagnostic({ userId, disabled }: { userId: string; disabled: boolean }) {
   const request = useRef<AbortController | null>(null);
   const [pending, setPending] = useState(false);
   const [result, setResult] = useState('');
@@ -21,7 +21,7 @@ export function BrowserDexieDiagnostic({ telegramUserId, disabled }: { telegramU
     const timeout = window.setTimeout(() => controller.abort(), 15_000);
 
     try {
-      const { status, subjectMatches } = await runBrowserCloudAuthProbe(telegramUserId, controller.signal);
+      const { status, subjectMatches } = await runBrowserCloudAuthProbe(userId, controller.signal);
       if (request.current !== controller) return;
       if (controller.signal.aborted) {
         setResult('Время ожидания истекло');
