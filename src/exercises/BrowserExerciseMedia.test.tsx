@@ -39,6 +39,7 @@ it('supports legacy unversioned public references and preserves the Mini App rou
   expect(resolveExerciseMediaReference('/api/exercise-media/gym_keeper_apk/0001', true)).toBe(yandex);
   expect(resolveExerciseMediaReference(reference, false)).toBe(reference);
   expect(resolveExerciseMediaReference('/api/exercise-media/gym_keeper_apk/0001?v=' + 'a'.repeat(40), true)).toBeNull();
+  expect(resolveExerciseMediaReference('/api/exercise-media/gym_keeper_apk/../invalid', true)).toBeNull();
   const personal = '/api/exercise-media/personal/11111111-1111-4111-8111-111111111111?v=' + 'a'.repeat(64);
   expect(resolveExerciseMediaReference(personal, true)).toBe(personal);
 });
