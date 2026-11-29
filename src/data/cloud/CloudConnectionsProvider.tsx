@@ -502,7 +502,7 @@ export function CloudConnectionsProvider({ telegramUserId, browserUserId, initDa
 
   return <Context.Provider value={value}>
     <SyncNotificationBudgetContext.Provider value={notificationBudget}>
-      <FitnessProgramerProvider db={db} cloudError={status === 'error'}>{children}</FitnessProgramerProvider>
+      <FitnessProgramerProvider db={db} cloudError={status === 'error'} browserSession={browserSession}>{children}</FitnessProgramerProvider>
     </SyncNotificationBudgetContext.Provider>
   </Context.Provider>;
 }
