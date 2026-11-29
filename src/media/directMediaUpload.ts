@@ -1,4 +1,5 @@
 import { getTelegramWebApp } from '../telegram';
+import { ApiError, requestBrowserDiscussionMedia } from '../api';
 import type { DiscussionPhotoPreview } from '../../shared/discussion-attachment';
 import { DISCUSSION_MEDIA_LIMITS_MIB, DISCUSSION_MEDIA_KEY_PATTERN, discussionMediaSenderPrefix,
   discussionMediaSizeLimit } from '../../shared/discussion-media-limits';
@@ -96,26 +97,37 @@ async function requestPutSignature(
   contentType: string,
   sizeBytes: number,
   request: RequestInit,
+  browserSubject?: string,
 ): Promise<{ putUrl: string; expiresAt: number }> {
-  const initData = getTelegramWebApp()?.initData;
-  if (!initData) throw new MediaUploadError('SIGNER_AUTH');
-  const configured: unknown = import.meta.env.VITE_YANDEX_MEDIA_FUNCTION_URL;
-  const functionUrl = typeof configured === 'string' ? configured.trim() : '';
-  if (!/^https:\/\/functions\.yandexcloud\.net\/[a-z0-9]+$/.test(functionUrl)) {
-    throw new MediaUploadError('SIGNER_UNAVAILABLE');
+  let payload: unknown;
+  if (browserSubject) {
+    try {
+      payload = await requestBrowserDiscussionMedia('yandex-sign', { storageKey, contentType, sizeBytes }, browserSubject, request.signal ?? undefined);
+    } catch (error) {
+      if (error instanceof ApiError) throw new MediaUploadError(error.status === 401 || error.status === 403 ? 'SIGNER_AUTH' : 'SIGNER_UNAVAILABLE', error.status);
+      throw error;
+    }
+  } else {
+    const initData = getTelegramWebApp()?.initData;
+    if (!initData) throw new MediaUploadError('SIGNER_AUTH');
+    const configured: unknown = import.meta.env.VITE_YANDEX_MEDIA_FUNCTION_URL;
+    const functionUrl = typeof configured === 'string' ? configured.trim() : '';
+    if (!/^https:\/\/functions\.yandexcloud\.net\/[a-z0-9]+$/.test(functionUrl)) {
+      throw new MediaUploadError('SIGNER_UNAVAILABLE');
+    }
+    const response = await fetch(functionUrl, {
+      ...request,
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ initData, storageKey, contentType, sizeBytes }),
+    });
+    if (!response.ok) {
+      void response.body?.cancel().catch(() => undefined);
+      const denied = response.status === 401 || response.status === 403;
+      throw new MediaUploadError(denied ? 'SIGNER_AUTH' : 'SIGNER_UNAVAILABLE', response.status);
+    }
+    payload = await response.json().catch(() => null);
   }
-  const response = await fetch(functionUrl, {
-    ...request,
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ initData, storageKey, contentType, sizeBytes }),
-  });
-  if (!response.ok) {
-    void response.body?.cancel().catch(() => undefined);
-    const denied = response.status === 401 || response.status === 403;
-    throw new MediaUploadError(denied ? 'SIGNER_AUTH' : 'SIGNER_UNAVAILABLE', response.status);
-  }
-  const payload: unknown = await response.json().catch(() => null);
   if (!payload || typeof payload !== 'object' || !('storageKey' in payload) || payload.storageKey !== storageKey
     || !('putUrl' in payload) || typeof payload.putUrl !== 'string'
     || !('expiresAt' in payload) || typeof payload.expiresAt !== 'number' || !Number.isSafeInteger(payload.expiresAt)
@@ -131,10 +143,11 @@ async function requestPutSignature(
 
 export async function uploadDirectMedia(
   file: File,
-  { signal, timeoutMs = 300_000, retryKey }: {
+  { signal, timeoutMs = 300_000, retryKey, browserSubject }: {
     signal?: AbortSignal;
     timeoutMs?: number;
     retryKey?: string;
+    browserSubject?: string;
   } = {},
 ): Promise<UploadedMedia> {
   if (signal?.aborted) throw new MediaUploadError('CANCELLED');
@@ -157,7 +170,7 @@ export async function uploadDirectMedia(
     } satisfies RequestInit;
     for (let attempt = 0; attempt < 2; attempt += 1) {
       stage = 'signer';
-      const signature = await requestPutSignature(key, url, contentType, file.size, request);
+      const signature = await requestPutSignature(key, url, contentType, file.size, request, browserSubject);
       if (signature.expiresAt <= Date.now()) {
         if (attempt === 0) continue;
         throw new MediaUploadError('SIGNER_UNAVAILABLE');
