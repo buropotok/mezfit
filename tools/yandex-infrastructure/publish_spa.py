@@ -5,6 +5,7 @@ reference files that have not been uploaded yet. Independent from CF deploy.
 """
 
 import hashlib
+from html.parser import HTMLParser
 import mimetypes
 import os
 from pathlib import Path
@@ -82,14 +83,50 @@ def publish(directory, bucket, iam_token, upload, *, commit=None):
     return index_content
 
 
+class BuiltReleaseHTML(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.media_flags = []
+        self.module_scripts = []
+
+    def handle_starttag(self, tag, attrs):
+        attributes = dict(attrs)
+        if tag == "meta" and attributes.get("name") == "mezfit-browser-discussion-media":
+            self.media_flags.append(attributes.get("content"))
+        if tag == "script" and attributes.get("type") == "module" and "src" in attributes:
+            self.module_scripts.append(attributes["src"])
+
+
 def verify_built_media_state(index, enabled):
     if enabled not in ("true", "false"):
         raise WebHostingError("Missing managed browser media release state.")
-    expected = f'<meta name="mezfit-browser-discussion-media" content="{enabled}">'.encode("ascii")
-    entries = re.findall(rb'<script\b[^>]*\bsrc="(/assets/[A-Za-z0-9_.-]+\.js)"', index)
-    if index.count(expected) != 1 or len(entries) != 1:
-        raise WebHostingError("Built SPA does not prove the requested browser media flag and entry asset.")
-    return entries[0].decode("ascii")
+    release = BuiltReleaseHTML()
+    try:
+        release.feed(index.decode("utf-8"))
+        release.close()
+    except (UnicodeError, ValueError):
+        raise WebHostingError("Built SPA index.html is invalid.") from None
+    if release.media_flags != [enabled]:
+        raise WebHostingError("Built SPA does not prove the requested browser media flag.")
+    scripts = release.module_scripts
+    if (not scripts or len(set(scripts)) != len(scripts)
+            or any(not isinstance(path, str) or not re.fullmatch(r"/assets/[A-Za-z0-9_.-]+\.js", path)
+                   for path in scripts)):
+        raise WebHostingError("Built SPA has missing, duplicate or invalid module scripts.")
+    # Vite emits ordered module scripts, with the application script after its dependencies.
+    return scripts[-1]
+
+
+def read_built_entry(directory, flag):
+    root = Path(directory)
+    try:
+        entry = verify_built_media_state((root / "index.html").read_bytes(), flag)
+        contents = (root / entry.lstrip("/")).read_bytes()
+    except OSError:
+        raise WebHostingError("Could not read the built SPA index or entry asset.") from None
+    if not contents:
+        raise WebHostingError("Built browser SPA entry is empty.")
+    return entry, contents
 
 
 def read_release(opener, origin, path, expected):
@@ -139,10 +176,7 @@ def main():
             raise WebHostingError(f"Object {key}: upload failed; re-run to overwrite safely.") from None
 
     flag = os.environ.get("VITE_DISCUSSION_BROWSER_MEDIA_ENABLED", "")
-    entry = verify_built_media_state(Path("dist/index.html").read_bytes(), flag)
-    entry_contents = Path("dist", entry.lstrip("/")).read_bytes()
-    if not entry_contents:
-        raise WebHostingError("Built browser SPA entry is empty.")
+    entry, entry_contents = read_built_entry("dist", flag)
     domains = verified_gateway_domains(gateway, folder, api)
     if "mezfit.online" not in domains:
         raise WebHostingError("The primary browser publication domain is not attached.")
@@ -156,7 +190,12 @@ def main():
 
 if __name__ == "__main__":
     try:
-        main()
+        if sys.argv[1:] == ["--check-build"]:
+            flag = os.environ.get("VITE_DISCUSSION_BROWSER_MEDIA_ENABLED", "")
+            entry, _ = read_built_entry("dist", flag)
+            print(f"Verified built SPA media flag {flag} and entry {entry}.")
+        else:
+            main()
     except WebHostingError as error:
         print(str(error), file=sys.stderr)
         sys.exit(1)
