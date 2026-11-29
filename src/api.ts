@@ -652,7 +652,7 @@ export async function requestDiscussionR2Signature(
   return { storageKey: result.storageKey, putUrl: result.putUrl, expiresAt: result.expiresAt };
 }
 
-/** The Worker checks Telegram identity, realm membership and the exact attachment
+/** The Worker checks the verified identity, realm membership and the exact attachment
  * before issuing a short-lived private GET URL. The response never carries a token.
  */
 export async function requestDiscussionR2ReadUrl(
