@@ -26,6 +26,7 @@ import { telegramChatIsActivated } from './lib/telegram-chat-activation';
 import { handleWorkoutSessionRoute } from './lib/workout-session-api';
 import { handleScheduleRoute } from './lib/schedule-api';
 import { internalUserIdFromCloudId } from '../shared/approved-relationship';
+import { PASSWORD_REGISTRATION_PATH, registerPasswordAccount } from './lib/password-registration';
 import { cloudIdForVerifiedTelegram, passwordCredentials } from './lib/password-credentials';
 import { handleDexieCloudTokenRoute } from './lib/dexie-cloud-tokens';
 import { handleCloudSchedulingConfirm } from './lib/cloud-scheduling-api';
@@ -364,6 +365,7 @@ async function handleExerciseRoute(request: Request, env: Env, clientUserId: num
 async function handleApi(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
   const url = new URL(request.url);
 
+  if (url.pathname === PASSWORD_REGISTRATION_PATH) return registerPasswordAccount(request, env);
   if (url.pathname.startsWith('/api/discussion-media/')) {
     return handleDiscussionR2MediaRoute(request, env);
   }

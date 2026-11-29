@@ -3,7 +3,10 @@
 from pathlib import Path
 
 TABLE = "account_replica"
-EXTERNAL_TELEGRAM_INDEX = "account_external_telegram_idx"
+ACCOUNT_LOOKUP_INDEXES = {
+    "account_external_telegram_idx": "external_telegram_id",
+    "account_login_idx": "login",
+}
 SCHEMA = Path(__file__).with_name("schema.yql")
 UPSERT = """
 DECLARE $telegram_id AS Utf8;
@@ -93,29 +96,34 @@ def verify_schema(store, *, create=False):
                 raise ValueError("Unexpected account replica table schema.")
             return columns
 
-        def check_index(table, *, complete):
-            indexes = table.indexes
-            if not indexes and not complete:
-                return
-            if (len(indexes) != 1 or indexes[0].name != EXTERNAL_TELEGRAM_INDEX
-                    or list(indexes[0].index_columns) != ["external_telegram_id"]
-                    or indexes[0].status != ydb.IndexStatus.READY):
-                raise ValueError("Unexpected account replica Telegram lookup index.")
+        def check_indexes(table, *, complete):
+            indexes = {}
+            for index in table.indexes:
+                column = ACCOUNT_LOOKUP_INDEXES.get(index.name)
+                if (column is None or index.name in indexes
+                        or list(index.index_columns) != [column] or index.status != ydb.IndexStatus.READY):
+                    raise ValueError("Unexpected account replica lookup index.")
+                indexes[index.name] = column
+            if complete and indexes != ACCOUNT_LOOKUP_INDEXES:
+                raise ValueError("Missing account replica lookup index.")
+            return indexes
 
         columns = check(table, complete=not create)
-        check_index(table, complete=not create)
+        indexes = check_indexes(table, complete=not create)
         missing = [f"ADD COLUMN {name} {kind}" for name, kind in IDENTITY_COLUMNS.items() if name not in columns]
         if create and missing:
             session.execute_scheme(f"ALTER TABLE {TABLE} " + ", ".join(missing) + ";", settings=settings)
-        if create and not table.indexes:
-            session.execute_scheme(
-                f"ALTER TABLE {TABLE} ADD INDEX {EXTERNAL_TELEGRAM_INDEX} GLOBAL SYNC ON (external_telegram_id);",
-                settings=ydb.BaseRequestSettings().with_timeout(90).with_operation_timeout(85),
-            )
+        if create:
+            for index, column in ACCOUNT_LOOKUP_INDEXES.items():
+                if index not in indexes:
+                    session.execute_scheme(
+                        f"ALTER TABLE {TABLE} ADD INDEX {index} GLOBAL SYNC ON ({column});",
+                        settings=ydb.BaseRequestSettings().with_timeout(90).with_operation_timeout(85),
+                    )
         if create:
             current = session.describe_table(table_path, settings=settings)
             check(current, complete=True)
-            check_index(current, complete=True)
+            check_indexes(current, complete=True)
 
     pool.retry_operation_sync(check, retry_settings=ydb.RetrySettings(max_retries=2, idempotent=True))
 

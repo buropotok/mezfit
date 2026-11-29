@@ -19,6 +19,9 @@ const LOGIN_URL_PATH = '/auth/telegram-login';
 const LOGIN_URL_HOST = 'mezfit.online';
 const LOGIN_URL_TTL = 120;
 const LOGIN_URL_PURPOSE = 'telegram-login-url';
+const PASSWORD_LOGIN_PATH = '/auth/password/login';
+const PASSWORD_BODY_LIMIT = 1024;
+const PASSWORD_VERIFIER = /^\$argon2id\$v=19\$m=19456,t=2,p=1\$([A-Za-z0-9+/]{22})\$([A-Za-z0-9+/]{43})$/;
 const DEXIE_TOKEN_PATH = '/api/dexie-cloud/tokens';
 const MAX_DEVICE_KEY_LENGTH = 8192;
 const PASSWORD_USER_ID_MIN = 2 ** 52;
@@ -29,6 +32,13 @@ const ACCOUNT_LOOKUP = `
     CAST(revision AS Utf8) AS revision
   FROM account_replica VIEW account_external_telegram_idx
   WHERE external_telegram_id = $telegram_id
+  LIMIT 2;
+`;
+const PASSWORD_ACCOUNT_LOOKUP = `
+  DECLARE $login AS Utf8;
+  SELECT telegram_id AS user_id, external_telegram_id, identity_state, snapshot, login, pass_hash
+  FROM account_replica VIEW account_login_idx
+  WHERE login = $login
   LIMIT 2;
 `;
 const FLOW_TTL = 600;
@@ -468,11 +478,11 @@ function verificationFailure(error, clearFlow) {
     incidentId, ...diagnostic }, [clearFlow]);
 }
 
-function popupPayload(event) {
+function popupPayload(event, maxBytes = MAX_JWT_LENGTH + 128) {
   if (!/^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(requestHeader(event, 'content-type') || '')
-      || typeof event.body !== 'string' || event.body.length > (MAX_JWT_LENGTH + 128) * 2) return null;
+      || typeof event.body !== 'string' || event.body.length > maxBytes * 2) return null;
   const body = event.isBase64Encoded ? Buffer.from(event.body, 'base64').toString('utf8') : event.body;
-  if (Buffer.byteLength(body) > MAX_JWT_LENGTH + 128) return null;
+  if (Buffer.byteLength(body) > maxBytes) return null;
   try {
     const value = JSON.parse(body);
     return value && typeof value === 'object' && !Array.isArray(value) ? value : null;
@@ -544,7 +554,7 @@ function accountMappingEnabled() {
   return process.env.MEZFIT_BROWSER_YDB_IDENTITY_ENABLED === 'true';
 }
 
-async function readYdbAccount(telegramId, context) {
+async function readYdbIdentity(context, query, parameter, value) {
   const database = process.env.MEZFIT_BROWSER_ACCOUNT_YDB_PATH;
   const token = context?.token?.access_token;
   if (typeof token !== 'string' || !token || !/^\/ru-central1\/[a-z0-9]+\/[a-z0-9]+$/.test(database || '')) {
@@ -563,7 +573,7 @@ async function readYdbAccount(telegramId, context) {
     const read = async () => {
       if (!await driver.ready(2000)) throw new Error('ACCOUNT_REPLICA_UNAVAILABLE');
       const result = await driver.tableClient.withSession(session => session.executeQuery(
-        ACCOUNT_LOOKUP, { $telegram_id: TypedValues.utf8(telegramId) }, AUTO_TX,
+        query, { [parameter]: TypedValues.utf8(value) }, AUTO_TX,
         new ExecuteQuerySettings().withOperationParams(
           new OperationParams().withOperationTimeoutSeconds(3),
         ),
@@ -582,6 +592,79 @@ async function readYdbAccount(telegramId, context) {
   } finally {
     clearTimeout(timer);
     void driver.destroy().catch(() => {});
+  }
+}
+
+function readYdbAccount(telegramId, context) {
+  return readYdbIdentity(context, ACCOUNT_LOOKUP, '$telegram_id', telegramId);
+}
+
+function readYdbPasswordAccount(login, context) {
+  return readYdbIdentity(context, PASSWORD_ACCOUNT_LOOKUP, '$login', login);
+}
+
+function passwordAuthEnabled() {
+  return process.env.MEZFIT_PASSWORD_AUTH_ENABLED === 'true';
+}
+
+function validPasswordAccount(account) {
+  return canonicalAccountId(account.userId) && Number(account.userId) >= PASSWORD_USER_ID_MIN
+    && typeof account.login === 'string' && /^[a-z0-9_]{1,32}$/.test(account.login)
+    && (account.role === 'client' || account.role === 'coach');
+}
+
+function passwordSessionView({ userId, login, role }) {
+  return { authenticated: true, userId, login, role, name: login, telegramUserId: null };
+}
+
+function passwordSessionCookie(host, account, key, now) {
+  return cookie(COOKIE_SESSION, signed({
+    version: 3, host, userId: account.userId, login: account.login, role: account.role,
+    iat: now, exp: now + SESSION_TTL,
+  }, key), SESSION_TTL);
+}
+
+function passwordSession(event, config, host, now) {
+  if (!passwordAuthEnabled()) return null;
+  const data = verified(readCookies(event)[COOKIE_SESSION], config.key);
+  return data?.version === 3 && data.host === host && validPasswordAccount(data)
+    && Number.isInteger(data.iat) && data.iat <= now + 60
+    && Number.isInteger(data.exp) && data.exp > now && data.exp <= data.iat + SESSION_TTL
+    ? data : null;
+}
+
+async function passwordLogin(event, config, host, readPasswordAccount) {
+  if (!checkOrigin(event, host)) return json(403, { error: 'ORIGIN_MISMATCH' });
+  const input = popupPayload(event, PASSWORD_BODY_LIMIT);
+  if (typeof input?.login !== 'string' || !/^[A-Za-z0-9_]{1,32}$/.test(input.login)
+      || typeof input.password !== 'string' || input.password.length < 8 || input.password.length > 128) {
+    return json(400, { error: 'INVALID_REQUEST' });
+  }
+
+  const login = input.login.toLowerCase();
+  const invalid = () => json(401, { error: 'INVALID_CREDENTIALS' });
+  const unavailable = () => json(503, { error: 'ACCOUNT_IDENTITY_UNAVAILABLE' });
+  try {
+    const rows = await readPasswordAccount(login);
+    if (!Array.isArray(rows) || rows.length > 1) return unavailable();
+    const row = rows[0];
+    if (!row || row.identity_state !== 'active' || row.external_telegram_id != null || !row.pass_hash) return invalid();
+    if (row.login !== login || typeof row.pass_hash !== 'string' || typeof row.snapshot !== 'string') return unavailable();
+    const snapshot = JSON.parse(row.snapshot);
+    const account = { userId: row.user_id, login, role: snapshot?.roles?.[0] };
+    if (snapshot?.user !== null || !Array.isArray(snapshot.roles) || snapshot.roles.length !== 1
+        || !validPasswordAccount(account)) return unavailable();
+
+    const parts = PASSWORD_VERIFIER.exec(row.pass_hash);
+    if (!parts) return unavailable();
+    const { argon2id } = await import('@noble/hashes/argon2.js');
+    const salt = Buffer.from(parts[1], 'base64');
+    const digest = Buffer.from(parts[2], 'base64');
+    const actual = argon2id(input.password, salt, { m: 19456, t: 2, p: 1, dkLen: 32 });
+    if (!timingSafeEqual(actual, digest)) return invalid();
+    return json(200, passwordSessionView(account), [passwordSessionCookie(host, account, config.key, epoch())]);
+  } catch {
+    return unavailable();
   }
 }
 
@@ -627,6 +710,12 @@ function verifiedSession(event, config, host, now) {
 
 async function session(event, config, host) {
   const now = epoch();
+  const password = passwordSession(event, config, host, now);
+  if (password) {
+    const cookies = now - password.iat >= SESSION_RENEW_INTERVAL
+      ? [passwordSessionCookie(host, password, config.key, now)] : [];
+    return json(200, passwordSessionView(password), cookies);
+  }
   const data = verifiedSession(event, config, host, now);
   if (!data) return json(401, { authenticated: false });
   const profile = await verifiedProfileForSession(data, config);
@@ -867,7 +956,9 @@ async function telegramLoginUrl(event, context, config, host) {
   }, config.key, now)]);
 }
 
-async function handleBrowserRequest(event, context, readAccount) {
+async function handleBrowserRequest(event, context, readAccount, readPasswordAccount = readYdbPasswordAccount) {
+  const isPasswordLogin = event.path === PASSWORD_LOGIN_PATH;
+  if (isPasswordLogin && !passwordAuthEnabled()) return json(404, { error: 'NOT_FOUND' });
   const isTokenRoute = event.path === DEXIE_TOKEN_PATH;
   const isLoginUrl = event.path === LOGIN_URL_PATH;
   const method = event.httpMethod;
@@ -876,10 +967,10 @@ async function handleBrowserRequest(event, context, readAccount) {
   }
   let config;
   try {
-    config = isTokenRoute || isLoginUrl ? sessionConfiguration() : configuration();
+    config = isTokenRoute || isLoginUrl || isPasswordLogin ? sessionConfiguration() : configuration();
   } catch {
     if (isTokenRoute) return tokenError(503, 'DEXIE_CLOUD_UNAVAILABLE', 'Cloud authentication is not configured');
-    return json(503, { error: 'TELEGRAM_LOGIN_NOT_CONFIGURED' });
+    return json(503, { error: isPasswordLogin ? 'ACCOUNT_IDENTITY_UNAVAILABLE' : 'TELEGRAM_LOGIN_NOT_CONFIGURED' });
   }
   config.readAccount = telegramId => readAccount(telegramId, context);
   const host = getHost(event, config);
@@ -892,6 +983,9 @@ async function handleBrowserRequest(event, context, readAccount) {
     return telegramLoginUrl(event, context, config, host);
   }
   switch (event.path) {
+    case PASSWORD_LOGIN_PATH:
+      return method === 'POST' ? passwordLogin(event, config, host, login => readPasswordAccount(login, context))
+        : json(405, { error: 'METHOD_NOT_ALLOWED' });
     case DEXIE_TOKEN_PATH:
       return dexieTokens(event, config, host);
     case '/auth/start':
