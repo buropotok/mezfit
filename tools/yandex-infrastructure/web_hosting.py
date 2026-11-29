@@ -149,6 +149,8 @@ PASSWORD_REGISTER_PATH = "/auth/password/register"
 PASSWORD_LOGIN_PATH = "/auth/password/login"
 DEXIE_TOKEN_PATH = "/api/dexie-cloud/tokens"
 DEXIE_TOKEN_TAG = "browser-dexie-tokens"
+DISCUSSION_MEDIA_PATH = "/api/discussion-media/browser"
+DISCUSSION_MEDIA_TAG = "browser-discussion-media"
 ACCOUNT_REPLICA_PATH = "/api/internal/account-replication"
 ACCOUNT_REPLICA_TAG = "account-replica"
 NAME_ACCOUNT_REPLICA_FUNCTION = "mezfit-account-replica"
@@ -180,6 +182,16 @@ def browser_login_url_fallback():
         "http_headers": {"location": "/", "cache-control": "no-store", "referrer-policy": "no-referrer"},
         "content": {"*": "{}"},
     }} for method in ("get", "post")}
+
+
+def browser_discussion_media_route(function_id, service_account_id):
+    if not resource_id(function_id) or not resource_id(service_account_id):
+        raise WebHostingError("Missing approved Browser Auth function or service account.")
+    return {"post": {"x-yc-apigateway-integration": {
+        "type": "cloud_functions", "function_id": function_id,
+        "service_account_id": service_account_id,
+        "tag": DISCUSSION_MEDIA_TAG, "payload_format_version": "1.0",
+    }}}
 
 
 def browser_password_login_route(function_id, service_account_id):
@@ -386,6 +398,8 @@ def checked_gateway_spec(gateway, folder_id, bucket, api, *, reject_account_repl
         popup = isinstance(start_path, dict) and "post" in start_path
         expected_spec = browser_auth_gateway_spec(
             bucket, known["id"], approved_sa, popup=popup, dexie_tokens=DEXIE_TOKEN_PATH in paths)
+        if DISCUSSION_MEDIA_PATH in paths:
+            expected_spec["paths"][DISCUSSION_MEDIA_PATH] = browser_discussion_media_route(known["id"], approved_sa)
         if PASSWORD_LOGIN_PATH in paths:
             expected_spec["paths"][PASSWORD_LOGIN_PATH] = browser_password_login_route(known["id"], approved_sa)
         if LOGIN_URL_PATH in paths:
