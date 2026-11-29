@@ -8,7 +8,7 @@ import { resolveExerciseMediaReference } from '../data/exercises/browserExercise
 /**
  * Warm the browser's HTTP image cache after login, before any catalogue page
  * mounts. Intentionally bounded to one GIF per category: preloading 1324 GIFs would waste bandwidth
- * and freeze mobile WebViews. Cache-Control on the versioned Worker URL is
+ * and freeze mobile WebViews. Cache-Control on the immutable media URL is
  * authoritative; no parallel IndexedDB media store is introduced.
  */
 export function initialExerciseMediaUrls(rows: PublicExerciseRow[], perCategory = 1, browserSession = false): string[] {
