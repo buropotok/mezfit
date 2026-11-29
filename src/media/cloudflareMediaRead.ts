@@ -16,9 +16,9 @@ export async function signedDiscussionR2ReadUrl(
     || !Number.isSafeInteger(sizeBytes) || sizeBytes <= 0
     || sizeBytes > discussionMediaSizeLimit(mimeType)) throw new Error('R2_READ_INVALID_MEDIA');
   const initData = getTelegramWebApp()?.initData;
-  if (!initData) throw new Error('R2_READ_AUTH_REQUIRED');
+  if (!entry.browserSession && !initData) throw new Error('R2_READ_AUTH_REQUIRED');
   const result = await requestDiscussionR2ReadUrl({
-    initData, realmId, messageId, attachmentId,
+    ...(entry.browserSession ? { browserSubject: entry.accountId } : { initData: initData ?? '' }), realmId, messageId, attachmentId,
     storageKey, contentType: mimeType, sizeBytes,
   }, signal);
   if (result.expiresAt <= Date.now() + 5_000) throw new Error('R2_READ_EXPIRED');

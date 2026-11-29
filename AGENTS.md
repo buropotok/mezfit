@@ -168,6 +168,17 @@ result of existing recording and trimming. Deploy both gateways and the
 compatible reader before enabling the independent client write flags. See
 `docs/architecture/communications.md` for the rollout and device checks.
 
+**Owner-approved browser COMM-09 extension (2026-11-29, implementation only).**
+The same discussion repository, UI, local drafts and media transports support
+verified browser sessions. The private Browser Auth function resolves the
+canonical Dexie subject from its existing session, checks same-origin POSTs,
+and delegates only a specific media operation to the existing signers.
+Cookies and private signing keys never leave their owning trust boundary.
+Browser-originated writes require the sender hash; R2 reads retain their exact
+realm and attachment checks. The legacy Telegram initData path remains valid.
+See the browser rollout section in communications.md. This approval does not
+authorize deployment, key provisioning or changes to IAM, ACL or storage policy.
+
 ## 10. Validation and error contracts
 
 Treat JSON bodies, query/route parameters, Telegram data, and legacy persisted data as untrusted. Validate before domain mutation. Use deliberate status codes and stable error shapes. Do not expose stack traces, SQL details, tokens, secrets, or unnecessary personal data.

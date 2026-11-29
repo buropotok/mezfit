@@ -224,3 +224,26 @@ describe('signed direct media upload', () => {
     expect(put.mock.calls.every(([, init]) => init?.signal?.aborted)).toBe(true);
   });
 });
+
+
+it('requests a Yandex PUT through the browser session and never sends cookies to Object Storage', async () => {
+  vi.stubGlobal('Telegram', { WebApp: { initData: '' } });
+  const subject = 'tg:4503599627370497';
+  const key = 'mvp-media/' + 'a'.repeat(64) + '/' + 'b'.repeat(64);
+  const file = new File(['sample'], 'sample.jpg', { type: 'image/jpeg' });
+  const transport = vi.fn<typeof fetch>(async (url, init) => {
+    if (url === '/api/discussion-media/browser') {
+      expect(init?.credentials).toBe('same-origin');
+      expect(JSON.parse(String(init?.body))).toEqual({
+        operation: 'yandex-sign', expectedSubject: subject, storageKey: key,
+        contentType: 'image/jpeg', sizeBytes: 6,
+      });
+      return signedMediaResponse(init);
+    }
+    expect(init).toMatchObject({ credentials: 'omit', method: 'PUT', body: file });
+    return new Response(null, { status: 200 });
+  });
+  vi.stubGlobal('fetch', transport);
+  expect(await uploadDirectMedia(file, { retryKey: key, browserSubject: subject })).toMatchObject({ key });
+  expect(transport).toHaveBeenCalledTimes(2);
+});

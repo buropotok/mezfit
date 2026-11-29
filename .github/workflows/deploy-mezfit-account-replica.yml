@@ -70,6 +70,8 @@ jobs:
         run: python3 tools/yandex-infrastructure/deploy_account_replica.py
       - name: Verify live browser API contracts before publishing
         if: steps.current.outputs.release == 'true'
+        env:
+          VITE_DISCUSSION_BROWSER_MEDIA_ENABLED: ${{ vars.VITE_DISCUSSION_BROWSER_MEDIA_ENABLED }}
         run: python3 tools/yandex-infrastructure/smoke_browser_release.py
 
   publish:
@@ -99,6 +101,7 @@ jobs:
           VITE_CLOUD_PROGRAM_MANAGEMENT_ENABLED: ${{ vars.VITE_CLOUD_PROGRAM_MANAGEMENT_ENABLED }}
           VITE_CLOUD_DISCUSSIONS_ENABLED: ${{ vars.VITE_CLOUD_DISCUSSIONS_ENABLED }}
           VITE_YANDEX_MEDIA_FUNCTION_URL: ${{ vars.VITE_YANDEX_MEDIA_FUNCTION_URL }}
+          VITE_DISCUSSION_BROWSER_MEDIA_ENABLED: ${{ vars.VITE_DISCUSSION_BROWSER_MEDIA_ENABLED }}
           VITE_DISCUSSION_PHOTO_SENDER_PREFIX_ENABLED: ${{ vars.VITE_DISCUSSION_PHOTO_SENDER_PREFIX_ENABLED }}
           VITE_DISCUSSION_PHOTO_VARIANTS_ENABLED: ${{ vars.VITE_DISCUSSION_PHOTO_VARIANTS_ENABLED }}
           VITE_DISCUSSION_VIDEO_VARIANTS_ENABLED: ${{ vars.VITE_DISCUSSION_VIDEO_VARIANTS_ENABLED }}

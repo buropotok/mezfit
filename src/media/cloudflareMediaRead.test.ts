@@ -51,3 +51,18 @@ it('denies an anonymous or missing-identity media read before network access', a
   await expect(signedDiscussionR2ReadUrl({ ...entry, messageId: undefined })).rejects.toThrow('R2_READ_INVALID_MEDIA');
   expect(transport).not.toHaveBeenCalled();
 });
+
+
+it('uses the cookie-bound media route for a browser account without exposing credentials to storage', async () => {
+  vi.stubGlobal('Telegram', { WebApp: { initData: '' } });
+  const transport = vi.fn<typeof fetch>(async () => response());
+  vi.stubGlobal('fetch', transport);
+  expect(await signedDiscussionR2ReadUrl({ ...entry, browserSession: true })).toBe(getUrl);
+  expect(transport).toHaveBeenCalledExactlyOnceWith('/api/discussion-media/browser',
+    expect.objectContaining({ method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error' }));
+  expect(JSON.parse(String(transport.mock.calls[0]?.[1]?.body))).toEqual({
+    operation: 'r2-read', expectedSubject: entry.accountId, storageKey: key,
+    contentType: entry.mimeType, sizeBytes: entry.sizeBytes,
+    realmId: entry.realmId, messageId: entry.messageId, attachmentId: entry.attachmentId,
+  });
+});

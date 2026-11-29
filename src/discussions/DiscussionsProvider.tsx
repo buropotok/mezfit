@@ -5,6 +5,7 @@ import { isLocallyPublishedDiscussionPhoto } from '../data/cloud/discussion-medi
 import { observeDiscussionFeed } from '../data/cloud/discussion-feed';
 import { sortDiscussionFeed } from './feed-presentation';
 import { resumeMediaReplicaUploads } from '../media/dualMediaUpload';
+import { discussionMediaAvailableForSession } from '../media/discussionMediaAvailability';
 
 export interface DiscussionInboxRow extends DiscussionFeedRow { contact: CloudContact | null }
 interface Inbox { rows: DiscussionInboxRow[]; unread: number; loading: boolean; error: string; retry: () => void }
@@ -17,10 +18,10 @@ export function DiscussionsProvider({ role, details = true, children }: { role: 
   useEffect(() => {
     const accountId = cloud?.actorUserId;
     const db = cloud?.db;
-    if (!accountId || !db || cloud?.browserSession) return;
+    if (!accountId || !db || !discussionMediaAvailableForSession(cloud?.browserSession)) return;
     const recover = () => {
       if (document.visibilityState !== 'hidden') {
-        void resumeMediaReplicaUploads(accountId, key => isLocallyPublishedDiscussionPhoto(db, accountId, key));
+        void resumeMediaReplicaUploads(accountId, key => isLocallyPublishedDiscussionPhoto(db, accountId, key), Boolean(cloud?.browserSession));
       }
     };
     recover();

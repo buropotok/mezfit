@@ -31,7 +31,7 @@ export function validDiscussionR2ReadIdentity(value: unknown): value is Discussi
 }
 
 /**
- * Telegram identity alone never grants R2 read. Require an accepted coach/client
+ * Verified session identity alone never grants R2 read. Require an accepted coach/client
  * relationship or ownership of the personal realm, plus the exact ready attachment.
  * Never trust the realm/attachment IDs supplied by the requesting browser.
  */

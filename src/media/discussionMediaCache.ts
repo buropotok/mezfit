@@ -11,6 +11,8 @@ export const DISCUSSION_VIDEO_THUMBNAIL_CACHE_MAX_BYTES = 8 * 1024 * 1024;
 
 export interface DiscussionMediaCacheEntry {
   accountId: string;
+  /** Explicit account-auth channel; never persisted as a credential. */
+  browserSession?: boolean;
   storageKey: string;
   mimeType: string;
   sizeBytes: number;
@@ -330,7 +332,7 @@ function startDiscussionMediaDownload(entry: DiscussionMediaCacheEntry, cacheFul
   const url = mediaUrl(entry);
   if (!url) return { result: Promise.resolve({ blob: null, yandexFailure: 'YANDEX-METADATA' }), blob: Promise.resolve(null) };
   const key = JSON.stringify([entry.accountId, entry.storageKey, entry.mimeType, entry.sizeBytes,
-    entry.realmId, entry.messageId, entry.attachmentId, cacheFull]);
+    entry.realmId, entry.messageId, entry.attachmentId, entry.browserSession === true, cacheFull]);
   const active = downloads.get(key);
   if (active) return active;
   const controller = new AbortController();

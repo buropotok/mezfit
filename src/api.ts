@@ -566,12 +566,14 @@ export async function completeBrowserLogin(idToken: string, signal: AbortSignal)
   return identity;
 }
 
-export interface DiscussionR2MediaInput {
-  initData: string;
+export interface DiscussionMediaObjectInput {
   storageKey: string;
   contentType: string;
   sizeBytes: number;
 }
+export type DiscussionR2MediaInput = DiscussionMediaObjectInput & (
+  { initData: string; browserSubject?: never } | { browserSubject: string; initData?: never }
+);
 
 export interface DiscussionR2SignedPut {
   storageKey: string;
@@ -579,11 +581,11 @@ export interface DiscussionR2SignedPut {
   expiresAt: number;
 }
 
-export interface DiscussionR2ReadInput extends DiscussionR2MediaInput {
+export type DiscussionR2ReadInput = DiscussionR2MediaInput & {
   realmId: string;
   messageId: string;
   attachmentId: string;
-}
+};
 
 export interface DiscussionR2SignedGet {
   storageKey: string;
@@ -591,12 +593,38 @@ export interface DiscussionR2SignedGet {
   expiresAt: number;
 }
 
-/** Typed API boundary for privileged Worker media signing and verification.
- * File bytes never transit through the Worker; only upload metadata does.
+/** Same-origin browser session. The subject is a consistency check only;
+ * the server derives the actual actor from its verified session cookie.
+ */
+export async function requestBrowserDiscussionMedia(
+  operation: 'yandex-sign' | 'r2-sign' | 'r2-verify' | 'r2-read',
+  input: DiscussionMediaObjectInput, expectedSubject: string, signal?: AbortSignal,
+): Promise<Record<string, unknown>> {
+  const response = await fetch('/api/discussion-media/browser', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...input, operation, expectedSubject }), signal,
+    credentials: 'same-origin', cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer',
+  });
+  if (!response.ok) {
+    void response.body?.cancel().catch(() => undefined);
+    throw new ApiError(response.status, 'Не удалось подтвердить медиаоперацию', 'DISCUSSION_MEDIA_HTTP');
+  }
+  const payload: unknown = await response.json().catch(() => null);
+  if (!isRecord(payload)) throw new ApiError(502, 'Некорректный ответ медиаоперации', 'INVALID_API_RESPONSE');
+  return payload;
+}
+
+/** Typed API boundary for privileged media signing and verification.
+ * File bytes never transit through the backend; only upload metadata does.
  */
 async function discussionR2Request(
   action: 'sign' | 'verify' | 'read', input: DiscussionR2MediaInput, signal?: AbortSignal,
 ): Promise<Record<string, unknown>> {
+  if (typeof input.browserSubject === 'string') {
+    const { browserSubject, ...metadata } = input;
+    const operation = action === 'sign' ? 'r2-sign' : action === 'verify' ? 'r2-verify' : 'r2-read';
+    return requestBrowserDiscussionMedia(operation, metadata, browserSubject, signal);
+  }
   const response = await fetch('/api/discussion-media/' + action, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(input), signal, credentials: 'omit', redirect: 'error',
@@ -624,7 +652,7 @@ export async function requestDiscussionR2Signature(
   return { storageKey: result.storageKey, putUrl: result.putUrl, expiresAt: result.expiresAt };
 }
 
-/** The Worker checks Telegram identity, realm membership and the exact attachment
+/** The Worker checks the verified identity, realm membership and the exact attachment
  * before issuing a short-lived private GET URL. The response never carries a token.
  */
 export async function requestDiscussionR2ReadUrl(

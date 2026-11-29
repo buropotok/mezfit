@@ -8,7 +8,7 @@
  * No bot token, OIDC secret or signing key is bundled with the source code.
  */
 const {
-  createHash, createHmac, createPublicKey, randomBytes, timingSafeEqual, verify,
+  createHash, createHmac, createPrivateKey, createPublicKey, randomBytes, sign, timingSafeEqual, verify,
 } = require('node:crypto');
 
 const ISSUER = 'https://oauth.telegram.org';
@@ -23,6 +23,8 @@ const PASSWORD_LOGIN_PATH = '/auth/password/login';
 const PASSWORD_BODY_LIMIT = 1024;
 const PASSWORD_VERIFIER = /^\$argon2id\$v=19\$m=19456,t=2,p=1\$([A-Za-z0-9+/]{22})\$([A-Za-z0-9+/]{43})$/;
 const DEXIE_TOKEN_PATH = '/api/dexie-cloud/tokens';
+const DISCUSSION_MEDIA_PATH = '/api/discussion-media/browser';
+const R2_MEDIA_ORIGIN = 'https://mezfit.buropotok.workers.dev';
 const MAX_DEVICE_KEY_LENGTH = 8192;
 const PASSWORD_USER_ID_MIN = 2 ** 52;
 const ACCOUNT_LOOKUP_TIMEOUT = 6000;
@@ -751,6 +753,95 @@ function tokenExchangeFailure(stage, status = null) {
   return tokenError(502, code, 'Cloud authentication failed');
 }
 
+/** The same verified session and subject used for Dexie token exchange.
+ * The upstream receives only a server-signed, operation-specific proof, never
+ * the cookie, the session signing key, or any supplied actor identity.
+ */
+async function discussionMedia(event, config, host) {
+  if (!checkOrigin(event, host)) return tokenError(403, 'ORIGIN_MISMATCH', 'Forbidden origin');
+  const now = epoch();
+  const password = passwordSession(event, config, host, now);
+  const identity = password ?? verifiedSession(event, config, host, now);
+  if (!identity) return tokenError(401, 'UNAUTHORIZED', 'Browser authentication required');
+  if (process.env.MEZFIT_BROWSER_MEDIA_ENABLED !== 'true') {
+    return tokenError(503, 'MEDIA_UNAVAILABLE', 'Browser media is not configured');
+  }
+  const input = popupPayload(event, 4096);
+  if (!isRecord(input) || !['yandex-sign', 'r2-sign', 'r2-verify', 'r2-read'].includes(input.operation)
+    || typeof input.storageKey !== 'string'
+    || !/^mvp-media\/(?:[a-f0-9]{64}\/(?:(?:preview|full)\/)?)?[a-f0-9]{64}$/.test(input.storageKey)
+    || typeof input.contentType !== 'string' || input.contentType.length > 64
+    || !/^(?:image|video|audio)\/[a-z0-9.-]+$/.test(input.contentType)
+    || !Number.isSafeInteger(input.sizeBytes) || input.sizeBytes < 1 || input.sizeBytes > 250 * 1024 * 1024
+    || typeof input.expectedSubject !== 'string') {
+    return tokenError(400, 'INVALID_MEDIA_REQUEST', 'Invalid media metadata');
+  }
+  const read = input.operation === 'r2-read';
+  if (read && (typeof input.realmId !== 'string' || input.realmId.length > 64
+    || typeof input.messageId !== 'string' || input.messageId.length > 64
+    || typeof input.attachmentId !== 'string' || input.attachmentId.length > 64)) {
+    return tokenError(400, 'INVALID_MEDIA_REQUEST', 'Invalid media identity');
+  }
+
+  const profile = password ?? await verifiedProfileForSession(identity, config);
+  if (!profile) return tokenError(503, 'MEDIA_AUTHORIZATION_UNAVAILABLE', 'Account identity unavailable');
+  const actorId = 'tg:' + (password || accountMappingEnabled() ? profile.userId : identity.telegramUserId);
+  if (input.expectedSubject !== actorId || identity.exp <= epoch()) {
+    return tokenError(401, 'UNAUTHORIZED', 'Browser account changed or session expired');
+  }
+  const yandex = input.operation === 'yandex-sign';
+  const upstream = yandex ? process.env.MEZFIT_YANDEX_MEDIA_SIGNER_URL
+    : R2_MEDIA_ORIGIN + '/api/discussion-media/' + input.operation.slice(3);
+  const privateKey = process.env.MEZFIT_MEDIA_DELEGATION_PRIVATE_KEY;
+  if ((yandex && !/^https:\/\/functions\.yandexcloud\.net\/[a-z0-9]+$/.test(upstream ?? ''))
+    || !privateKey || !/^[A-Za-z0-9_-]{100,512}$/.test(privateKey)) {
+    return tokenError(503, 'MEDIA_UNAVAILABLE', 'Media signing is not configured');
+  }
+  const issuedAt = epoch();
+  const claims = {
+    version: 1, audience: yandex ? 'mezfit-yandex-media' : 'mezfit-r2-media',
+    operation: input.operation, actorId, issuedAt, storageKey: input.storageKey,
+    contentType: input.contentType, sizeBytes: input.sizeBytes,
+    ...(read ? { realmId: input.realmId, messageId: input.messageId, attachmentId: input.attachmentId } : {}),
+  };
+  let response;
+  try {
+    const key = createPrivateKey({ key: Buffer.from(privateKey, 'base64url'), format: 'der', type: 'pkcs8' });
+    if (key.asymmetricKeyType !== 'ec' || key.asymmetricKeyDetails?.namedCurve !== 'prime256v1') {
+      throw new Error('MEDIA_KEY_INVALID');
+    }
+    const payload = base64url(JSON.stringify(claims));
+    const signature = base64url(sign('sha256', Buffer.from(payload), { key, dsaEncoding: 'ieee-p1363' }));
+    response = await fetch(upstream, {
+      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15000),
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ delegation: { payload, signature } }),
+    });
+  } catch {
+    return tokenError(503, 'MEDIA_UNAVAILABLE', 'Media service unavailable');
+  }
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => {});
+    const status = [400, 401, 403, 404, 409, 413, 429].includes(response.status) ? response.status : 503;
+    return tokenError(status, 'MEDIA_OPERATION_REJECTED', 'Media operation rejected');
+  }
+  try {
+    const result = await response.json();
+    if (input.operation === 'r2-verify') {
+      return result?.present === true ? json(200, { present: true }) : tokenError(502, 'INVALID_MEDIA_RESPONSE');
+    }
+    const field = read ? 'getUrl' : 'putUrl';
+    if (!isRecord(result) || result.storageKey !== input.storageKey || typeof result[field] !== 'string'
+      || result[field].length > 4096 || !Number.isSafeInteger(result.expiresAt)
+      || result.expiresAt <= Date.now() || result.expiresAt > (issuedAt + 600) * 1000) {
+      return tokenError(502, 'INVALID_MEDIA_RESPONSE', 'Invalid media response');
+    }
+    return json(200, { storageKey: result.storageKey, [field]: result[field], expiresAt: result.expiresAt });
+  } catch {
+    return tokenError(502, 'INVALID_MEDIA_RESPONSE', 'Invalid media response');
+  }
+}
+
 async function dexieTokens(event, config, host) {
   if (!checkOrigin(event, host)) return tokenError(403, 'ORIGIN_MISMATCH', 'Forbidden origin');
   const now = epoch();
@@ -969,10 +1060,11 @@ async function handleBrowserRequest(event, context, readAccount, readPasswordAcc
   const isPasswordLogin = event.path === PASSWORD_LOGIN_PATH;
   if (isPasswordLogin && !passwordAuthEnabled()) return json(404, { error: 'NOT_FOUND' });
   const isTokenRoute = event.path === DEXIE_TOKEN_PATH;
+  const isMediaRoute = event.path === DISCUSSION_MEDIA_PATH;
   const isLoginUrl = event.path === LOGIN_URL_PATH;
-  const sessionOnly = isPasswordLogin || isTokenRoute || event.path === '/auth/session' || event.path === '/auth/logout';
+  const sessionOnly = isPasswordLogin || isTokenRoute || isMediaRoute || event.path === '/auth/session' || event.path === '/auth/logout';
   const method = event.httpMethod;
-  if (isTokenRoute && method !== 'POST') {
+  if ((isTokenRoute || isMediaRoute) && method !== 'POST') {
     return tokenError(405, 'METHOD_NOT_ALLOWED', 'Method not allowed');
   }
   let config;
@@ -981,12 +1073,13 @@ async function handleBrowserRequest(event, context, readAccount, readPasswordAcc
       : isLoginUrl ? sessionConfiguration() : configuration();
   } catch {
     if (isTokenRoute) return tokenError(503, 'DEXIE_CLOUD_UNAVAILABLE', 'Cloud authentication is not configured');
+    if (isMediaRoute) return tokenError(503, 'MEDIA_UNAVAILABLE', 'Media authentication is not configured');
     return json(503, { error: isPasswordLogin ? 'ACCOUNT_IDENTITY_UNAVAILABLE' : 'TELEGRAM_LOGIN_NOT_CONFIGURED' });
   }
   config.readAccount = telegramId => readAccount(telegramId, context);
   const host = getHost(event, config);
   if (!host) {
-    if (isTokenRoute) return tokenError(403, 'UNAPPROVED_AUTH_HOST', 'Forbidden host');
+    if (isTokenRoute || isMediaRoute) return tokenError(403, 'UNAPPROVED_AUTH_HOST', 'Forbidden host');
     return json(403, { error: 'UNAPPROVED_AUTH_HOST' });
   }
   if (isLoginUrl) {
@@ -999,6 +1092,8 @@ async function handleBrowserRequest(event, context, readAccount, readPasswordAcc
         : json(405, { error: 'METHOD_NOT_ALLOWED' });
     case DEXIE_TOKEN_PATH:
       return dexieTokens(event, config, host);
+    case DISCUSSION_MEDIA_PATH:
+      return discussionMedia(event, config, host);
     case '/auth/start':
       if (method === 'POST') return popup(event, context, config, host);
       return method === 'GET' ? start(config, host) : json(405, { error: 'METHOD_NOT_ALLOWED' });

@@ -23,15 +23,15 @@ function validSignedPut(value: unknown, key: string): value is { putUrl: string;
 
 export async function uploadCloudflareMedia(
   file: File,
-  { retryKey, signal, timeoutMs = 300_000 }: { retryKey: string; signal?: AbortSignal; timeoutMs?: number },
+  { retryKey, signal, timeoutMs = 300_000, browserSubject }: { retryKey: string; signal?: AbortSignal; timeoutMs?: number; browserSubject?: string },
 ): Promise<UploadedMedia> {
   if (signal?.aborted) throw new MediaUploadError('CANCELLED');
   const contentType = validateDirectMedia(file);
   const publicUrl = directMediaUrl(retryKey);
   if (!publicUrl) throw new MediaUploadError('INVALID_KEY');
   const initData = getTelegramWebApp()?.initData;
-  if (!initData) throw new MediaUploadError('SIGNER_AUTH');
-  const parameters = { initData, storageKey: retryKey, contentType, sizeBytes: file.size };
+  if (!browserSubject && !initData) throw new MediaUploadError('SIGNER_AUTH');
+  const parameters = { ...(browserSubject ? { browserSubject } : { initData: initData ?? '' }), storageKey: retryKey, contentType, sizeBytes: file.size };
   const controller = new AbortController();
   const cancel = () => controller.abort();
   signal?.addEventListener('abort', cancel, { once: true });
@@ -48,7 +48,7 @@ export async function uploadCloudflareMedia(
         payload = await requestDiscussionR2Signature(parameters, controller.signal);
       } catch (error) {
         if (error instanceof ApiError) {
-          throw new MediaUploadError(error.status === 401 ? 'SIGNER_AUTH' : 'SIGNER_UNAVAILABLE',
+          throw new MediaUploadError((error.status === 401 || (browserSubject && error.status === 403)) ? 'SIGNER_AUTH' : 'SIGNER_UNAVAILABLE',
             error.status, undefined, undefined, stage);
         }
         throw error;

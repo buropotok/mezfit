@@ -1,0 +1,64 @@
+name: Activate browser discussion media
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: Type ACTIVATE_BROWSER_DISCUSSION_MEDIA to activate the pre-provisioned route
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mezfit-yandex-web-gateway
+  cancel-in-progress: false
+
+jobs:
+  activate:
+    if: >-
+      github.repository == 'buropotok/mezfit' &&
+      github.ref == 'refs/heads/main' &&
+      github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner &&
+      inputs.confirm == 'ACTIVATE_BROWSER_DISCUSSION_MEDIA'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Require current main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq '.commit.sha')" = "$GITHUB_SHA"
+      - name: Acquire short-lived Yandex token
+        id: yc_iam
+        uses: docker://ghcr.io/yc-actions/yc-iam-token-fed:1.0.0
+        with:
+          yc-sa-id: ${{ vars.YC_DEPLOY_SA_ID }}
+      - name: Activate exact private function route
+        env:
+          CONFIRMATION: ${{ inputs.confirm }}
+          YC_FOLDER_ID: ${{ vars.YC_FOLDER_ID }}
+          YC_DEPLOY_SA_ID: ${{ vars.YC_DEPLOY_SA_ID }}
+          YC_IAM_TOKEN: ${{ steps.yc_iam.outputs.token }}
+          MEZFIT_YANDEX_MEDIA_SIGNER_URL: ${{ vars.VITE_YANDEX_MEDIA_FUNCTION_URL }}
+        run: python3 tools/yandex-infrastructure/activate_browser_discussion_media.py
+      - name: Verify unauthenticated route denies access
+        run: |
+          python3 - <<'PY'
+          import sys
+          from urllib.request import build_opener
+          sys.path.insert(0, "tools/yandex-infrastructure")
+          from smoke_browser_release import expect_contract
+          from web_hosting import NoRedirect
+          expect_contract(build_opener(NoRedirect()), "/api/discussion-media/browser", 401,
+                          {"error": {"code": "UNAUTHORIZED", "message": "Browser authentication required"}}, post=True)
+          PY

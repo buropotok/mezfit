@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { APP_ERROR_CODES, withErrorCode } from '../../shared/app-error-codes';
+import { DISCUSSION_MEDIA_KEY_PATTERN, discussionMediaSenderPrefix } from '../../shared/discussion-media-limits';
 import { reportVideoRecordingFailure } from '../video-note/video-recording-diagnostics';
 import { MediaUploadError, validateDirectMedia } from '../media/directMediaUpload';
+import { discussionMediaUploadMatchesSession } from '../media/discussionMediaAvailability';
 import { uploadMirroredDiscussionMedia, acceptMediaReplica, resumeMediaReplicaUploads } from '../media/dualMediaUpload';
 import { discardUnpublishedDiscussionPhoto, readDiscussionMedia, storeDiscussionMedia, storeDiscussionPhoto } from '../media/discussionMediaCache';
 import { prepareDiscussionVideoPair } from '../media/discussionVideoPreparation';
@@ -25,6 +27,16 @@ interface PendingMedia {
   selected?: Selection;
   preview?: string;
   error: string;
+}
+
+/** Assign ownership before a new browser draft is staged; never rewrite a
+ * previously committed key or a prepared Full/Preview pair during recovery. */
+async function bindBrowserSelection(selected: Selection, accountId: string): Promise<Selection> {
+  const match = DISCUSSION_MEDIA_KEY_PATTERN.exec(selected.metadata.storageKey);
+  const prefix = await discussionMediaSenderPrefix(accountId);
+  if (!match || (match[1] && match[1] !== prefix)) throw new MediaUploadError('INVALID_KEY');
+  return match[1] ? selected : { ...selected, metadata: { ...selected.metadata,
+    storageKey: `mvp-media/${prefix}/${match[3]}` } };
 }
 
 async function storeSelectedMedia(accountId: string, selected: Selection) {
@@ -66,7 +78,7 @@ const legacyMediaCodes: Record<ReturnType<typeof sendFailureCode>, number> = {
   MEDIA_SEND_MESSAGE: 11, MEDIA_SEND_CANCELLED: 12,
 };
 
-function describeSendError(reason: unknown, savingFile: boolean, aborted: boolean): string {
+function describeSendError(reason: unknown, savingFile: boolean, aborted: boolean, browserSession = false): string {
   const code = sendFailureCode(reason, savingFile, aborted);
   const visible = (message: string) => message + ' (Код ' + legacyMediaCodes[code] + ')';
   if (code === APP_ERROR_CODES.MEDIA_SEND_CANCELLED) return visible('Загрузка отменена. Можно повторить отправку');
@@ -74,7 +86,9 @@ function describeSendError(reason: unknown, savingFile: boolean, aborted: boolea
     if (reason.code === 'NETWORK' || reason.code === 'TIMEOUT') {
       return visible('Mezfit облако недоступно. Проверьте сеть и повторите отправку');
     }
-    if (reason.code === 'SIGNER_AUTH') return visible('Mezfit облако не разрешило загрузку. Переоткройте Mezfit в Telegram');
+    if (reason.code === 'SIGNER_AUTH') return visible(browserSession
+      ? 'Mezfit облако не разрешило загрузку. Проверьте, действует ли вход в ваш аккаунт, и повторите отправку'
+      : 'Mezfit облако не разрешило загрузку. Переоткройте Mezfit в Telegram');
     if (reason.code === 'SIGNER_UNAVAILABLE') return visible('Не удалось получить ссылку для загрузки. Повторите отправку');
     return visible('Хранилище не приняло файл. Повторите отправку');
   }
@@ -83,7 +97,7 @@ function describeSendError(reason: unknown, savingFile: boolean, aborted: boolea
     : 'Не удалось сохранить сообщение. Повторите отправку');
 }
 
-export function useDiscussionMedia(repository: DiscussionPort, draft: ReturnType<typeof useDiscussionDraft>, enabled = true) {
+export function useDiscussionMedia(repository: DiscussionPort, draft: ReturnType<typeof useDiscussionDraft>, enabled = true, browserSession = false) {
   const enabledRef = useRef(enabled);
   enabledRef.current = enabled;
   const [selection, setSelection] = useState<Selection>();
@@ -246,7 +260,9 @@ export function useDiscussionMedia(repository: DiscussionPort, draft: ReturnType
         : undefined;
       if (active.current !== controller) return false;
       if (controller.signal.aborted) { setPhase('idle'); return false; }
-      const selected = { ...next, ...(photoPreview ? { photoPreview } : {}), ...prepared, separate };
+      const candidate = { ...next, ...(photoPreview ? { photoPreview } : {}), ...prepared, separate };
+      const selected = browserSession && !saved ? await bindBrowserSelection(candidate, repository.actorUserId) : candidate;
+      if (active.current !== controller || controller.signal.aborted) return false;
       if (onSelected?.() === false) { setPhase('idle'); return false; }
       setSelection(selected);
       if (separate) {
@@ -281,7 +297,8 @@ export function useDiscussionMedia(repository: DiscussionPort, draft: ReturnType
         try {
           const item = await inspectDiscussionMedia(file, controller.signal);
           if (item.metadata.mediaType !== 'photo') throw new Error('Ожидалось фото');
-          checked.push({ ...item, ...await prepareDiscussionPhoto(item.file, item.metadata, repository.actorUserId, controller.signal) });
+          const prepared = { ...item, ...await prepareDiscussionPhoto(item.file, item.metadata, repository.actorUserId, controller.signal) };
+          checked.push(browserSession ? await bindBrowserSelection(prepared, repository.actorUserId) : prepared);
         } catch (reason) {
           const detail = reason instanceof Error ? reason.message : 'Не удалось проверить файл';
           rejected.push(file.name + ' — ' + detail);
@@ -407,6 +424,12 @@ export function useDiscussionMedia(repository: DiscussionPort, draft: ReturnType
     const message = selected.separate ?? draft.mediaCommand();
     setError(undefined);
     try {
+      if (browserSession && !staged && !selected.restored && storedKey.current !== selected.metadata.storageKey
+        && draft.media?.storageKey !== selected.metadata.storageKey) {
+        selected = await bindBrowserSelection(selected, repository.actorUserId);
+        if (active.current !== controller || controller.signal.aborted) throw new MediaUploadError('CANCELLED');
+        setSelection(selected);
+      }
       const { storageKey, mimeType, mediaType } = selected.metadata;
       // An existing draft or replica already commits this key to a specific size and payload.
       if (mediaType === 'video' && mimeType === 'video/mp4' && !staged && !selected.restored
@@ -445,8 +468,12 @@ export function useDiscussionMedia(repository: DiscussionPort, draft: ReturnType
         if (active.current === controller) { setSelection(undefined); setOutgoing(undefined); setPhase('idle'); }
         return;
       }
+      if (!discussionMediaUploadMatchesSession(selected.metadata.storageKey, selected.metadata.mimeType, browserSession)) {
+        throw new MediaUploadError('SIGNER_AUTH');
+      }
       const result = await uploadMirroredDiscussionMedia(selected.file, {
         accountId: repository.actorUserId, signal: controller.signal, retryKey: selected.metadata.storageKey,
+        ...(browserSession ? { browserSession: true } : {}),
         ...(photoPreview ? { preview: photoPreview } : {}),
       });
       if (!enabledRef.current || controller.signal.aborted) throw new MediaUploadError('CANCELLED');
@@ -455,7 +482,7 @@ export function useDiscussionMedia(repository: DiscussionPort, draft: ReturnType
       const sent = await repository.send(command, result);
       // Upload replication state is operational; a cache failure must not undo publication.
       await acceptMediaReplica(repository.actorUserId, result.key).catch(() => undefined);
-      void resumeMediaReplicaUploads(repository.actorUserId);
+      void resumeMediaReplicaUploads(repository.actorUserId, undefined, browserSession);
       draft.sent(command.id, selected.restored);
       if (active.current === controller) {
         if (sent.attachments?.length) setPublished(sent);
@@ -477,7 +504,13 @@ export function useDiscussionMedia(repository: DiscussionPort, draft: ReturnType
         }
         resume.current = () => { retryPending(message.id); };
       }
-      const errorText = describeSendError(reason, savingFile, controller.signal.aborted);
+      const mismatchedSession = reason instanceof MediaUploadError && reason.code === 'SIGNER_AUTH'
+        && !discussionMediaUploadMatchesSession(selected.metadata.storageKey, selected.metadata.mimeType, browserSession);
+      const errorText = mismatchedSession
+        ? (browserSession ? 'Для повтора отправки этого вложения откройте Mezfit в Telegram.'
+          : 'Для повтора отправки этого вложения откройте Mezfit в браузере.')
+          + ' Или удалите вложение и добавьте его заново. (Код 6)'
+        : describeSendError(reason, savingFile, controller.signal.aborted, browserSession);
       const failureCode = sendFailureCode(reason, savingFile, controller.signal.aborted);
       if (failureCode !== APP_ERROR_CODES.MEDIA_SEND_CANCELLED) {
         reportVideoRecordingFailure(failureCode, 'media', {
