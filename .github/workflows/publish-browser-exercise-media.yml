@@ -35,8 +35,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Install existing media publisher dependency
-        run: python -m pip install --only-binary=:all: Pillow==12.1.1
       - name: Get short-lived Yandex IAM token
         id: yc_iam
         uses: docker://ghcr.io/yc-actions/yc-iam-token-fed:1.0.0
