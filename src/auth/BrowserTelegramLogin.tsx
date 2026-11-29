@@ -27,6 +27,7 @@ export function BrowserTelegramLogin({ onPasswordSession }: {
   onPasswordSession?: (identity: PasswordBrowserIdentity) => void;
 } = {}) {
   const [passwordMode, setPasswordMode] = useState<'login' | 'register' | null>(null);
+  const [telegramSelected, setTelegramSelected] = useState(!onPasswordSession);
   const [state, setState] = useState<BrowserAuthState>({ status: 'loading' });
   const [sessionCheck, setSessionCheck] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -66,7 +67,7 @@ export function BrowserTelegramLogin({ onPasswordSession }: {
   }, [sessionCheck, onPasswordSession]);
 
   useEffect(() => {
-    if (state.status !== 'signed-out' || passwordMode) return;
+    if (state.status !== 'signed-out' || passwordMode || !telegramSelected) return;
     const controller = new AbortController();
     let active = true;
     const startedAt = Date.now();
@@ -132,7 +133,7 @@ export function BrowserTelegramLogin({ onPasswordSession }: {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [state.status, retry, debugTokenEnabled, passwordMode]);
+  }, [state.status, retry, debugTokenEnabled, passwordMode, telegramSelected]);
 
   async function signOut() {
     setDebugToken(null);
@@ -186,20 +187,21 @@ export function BrowserTelegramLogin({ onPasswordSession }: {
           ) : (
             <>
               {onPasswordSession && <>
-                <Button onClick={() => setPasswordMode('login')}>Войти по логину и паролю</Button>
-                <Button variant="secondary" onClick={() => setPasswordMode('register')}>Зарегистрироваться</Button>
+                <Button onClick={() => { setTelegramSelected(false); setPasswordMode('login'); }}>Войти по логину и паролю</Button>
+                <Button variant="secondary" onClick={() => { setTelegramSelected(false); setPasswordMode('register'); }}>Зарегистрироваться</Button>
               </>}
-              <Text>Подтвердите вход в Telegram, чтобы связать браузерную сессию с вашим аккаунтом.</Text>
-              <Button disabled={attempt.status === 'preparing' || attempt.status === 'active'} onClick={() => {
+              {telegramSelected && <Text>Подтвердите вход в Telegram, чтобы связать браузерную сессию с вашим аккаунтом.</Text>}
+              <Button disabled={telegramSelected && (attempt.status === 'preparing' || attempt.status === 'active')} onClick={() => {
+                if (!telegramSelected) { setTelegramSelected(true); return; }
                 if (attempt.status === 'legacy') window.location.assign('/auth/start');
                 else if (attempt.status === 'ready' && Date.now() < attempt.expiresAt) attempt.open();
                 else setRetry(value => value + 1);
               }}>
-                {attempt.status === 'error' ? 'Попробовать ещё раз' : 'Войти через Telegram'}
+                {telegramSelected && attempt.status === 'error' ? 'Попробовать ещё раз' : 'Войти через Telegram'}
               </Button>
-              {attempt.status === 'preparing' && <Text variant="footnote">Подготавливаем вход…</Text>}
-              {attempt.status === 'active' && <Text variant="footnote">Завершите вход в окне Telegram.</Text>}
-              {attempt.status === 'error' && <Text variant="footnote">{attempt.message}</Text>}
+              {telegramSelected && attempt.status === 'preparing' && <Text variant="footnote">Подготавливаем вход…</Text>}
+              {telegramSelected && attempt.status === 'active' && <Text variant="footnote">Завершите вход в окне Telegram.</Text>}
+              {telegramSelected && attempt.status === 'error' && <Text variant="footnote">{attempt.message}</Text>}
             </>
           )}
           {debugTokenEnabled && debugToken !== null && (

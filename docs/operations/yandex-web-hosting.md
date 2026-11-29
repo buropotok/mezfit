@@ -43,13 +43,11 @@ attach `mezfit.ru` to the gateway and configure its Cloud DNS ANAME target.
    resources only, checks each operation, and reads them back. Existing
    resources with conflicting name, public access, certificate domain or
    gateway specification are never silently rewritten.
-3. **Publish MezFit SPA to Yandex** — `.github/workflows/publish-yandex-spa.yml`.
-   Manual owner/main only, literal `PUBLISH_MEZFIT_WEB`. Uses `npm ci` and
-   `npm run build` **inside GitHub Actions**, then obtains a short-lived
-   IAM token through existing GitHub OIDC and uploads `dist/`. It never
-   deletes bucket objects; uploads `index.html` last and sets conservative
-   HTTP caching (immutable only on hashed assets). The deployment operator
-   checks that the foundation exists before uploading.
+3. **Deploy Mezfit account replica** — `.github/workflows/deploy-mezfit-account-replica.yml`.
+   Push to `main` starts the release. After the backend and Gateway pass the
+   live auth checks, Actions builds and uploads `dist/` using the existing
+   OIDC identity. It uploads `index.html` last and verifies the published
+   commit through the Gateway. Manual dispatch on `main` is for recovery.
 
 Both workflows use the existing repository variables `YC_DEPLOY_SA_ID` and
 `YC_FOLDER_ID`, and the existing pinned

@@ -62,9 +62,16 @@ const NO_CACHE = {
 const base64url = (buffer) => Buffer.from(buffer).toString('base64url');
 const epoch = () => Math.floor(Date.now() / 1000);
 
-function sessionConfiguration() {
+function sessionConfiguration(includePasswordHosts = false) {
   const sessionSecret = process.env.MEZFIT_BROWSER_SESSION_SECRET || '';
   const hosts = (process.env.MEZFIT_AUTH_HOSTS || '').split(',').map(x => x.trim());
+  if (includePasswordHosts) {
+    const passwordHosts = (process.env.MEZFIT_PASSWORD_HOSTS || '').split(',').filter(Boolean);
+    if (passwordHosts.some(host => host !== 'mezfit.online' && host !== 'mezfit.ru')) {
+      throw new Error('PASSWORD_HOST_CONFIGURATION_INVALID');
+    }
+    hosts.push(...passwordHosts);
+  }
   if (!/^[A-Za-z0-9_-]{43,}$/.test(sessionSecret)
       || Buffer.from(sessionSecret, 'base64url').length < 32
       || hosts.length === 0 || hosts.some(host => !/^[a-z0-9][a-z0-9.-]+$/.test(host))) {
@@ -963,13 +970,15 @@ async function handleBrowserRequest(event, context, readAccount, readPasswordAcc
   if (isPasswordLogin && !passwordAuthEnabled()) return json(404, { error: 'NOT_FOUND' });
   const isTokenRoute = event.path === DEXIE_TOKEN_PATH;
   const isLoginUrl = event.path === LOGIN_URL_PATH;
+  const sessionOnly = isPasswordLogin || isTokenRoute || event.path === '/auth/session' || event.path === '/auth/logout';
   const method = event.httpMethod;
   if (isTokenRoute && method !== 'POST') {
     return tokenError(405, 'METHOD_NOT_ALLOWED', 'Method not allowed');
   }
   let config;
   try {
-    config = isTokenRoute || isLoginUrl || isPasswordLogin ? sessionConfiguration() : configuration();
+    config = sessionOnly ? sessionConfiguration(true)
+      : isLoginUrl ? sessionConfiguration() : configuration();
   } catch {
     if (isTokenRoute) return tokenError(503, 'DEXIE_CLOUD_UNAVAILABLE', 'Cloud authentication is not configured');
     return json(503, { error: isPasswordLogin ? 'ACCOUNT_IDENTITY_UNAVAILABLE' : 'TELEGRAM_LOGIN_NOT_CONFIGURED' });

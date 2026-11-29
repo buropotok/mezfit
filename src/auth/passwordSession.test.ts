@@ -26,7 +26,7 @@ it('opens a distinct account namespace while preserving the established Telegram
 
 afterEach(() => vi.unstubAllGlobals());
 
-it('registers with the Worker and restores the confirmed session on the app origin', async () => {
+it('registers and restores the confirmed session on the app origin', async () => {
   const identity = {
     telegramUserId: null, userId: '4503599627370496', login: 'example', name: 'example', role: 'client',
   };
@@ -40,8 +40,8 @@ it('registers with the Worker and restores the confirmed session on the app orig
 
   await expect(registerBrowserAccount({ ...credentials, role: 'client' }, signal)).resolves.toBeUndefined();
   expect(fetchMock).toHaveBeenCalledExactlyOnceWith(
-    'https://mezfit.buropotok.workers.dev/api/auth/password/register',
-    expect.objectContaining({ method: 'POST', credentials: 'omit', signal }),
+    '/auth/password/register',
+    expect.objectContaining({ method: 'POST', credentials: 'same-origin', signal }),
   );
   await expect(loginBrowserAccount(credentials, signal)).resolves.toEqual(identity);
   expect(fetchMock).toHaveBeenNthCalledWith(2, '/auth/password/login',

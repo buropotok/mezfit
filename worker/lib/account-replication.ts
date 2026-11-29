@@ -124,6 +124,10 @@ export async function deliverAccountReplicas(env: Env, telegramUserId?: string):
 
   // Read profile, roles and revision together so the payload corresponds to its revision.
   const byAccount = telegramUserId !== undefined;
+  // D1 triggers schedule new rows using D1's clock. Retries use the Worker's clock.
+  const firstAttemptDue = byAccount
+    ? "OR (o.attempts = 0 AND o.next_attempt_at <= CAST(strftime('%s', 'now') AS INTEGER) * 1000)"
+    : '';
   const schema = await db.prepare(`
     SELECT name FROM sqlite_schema
     WHERE (type = 'view' AND name = 'account_replication_source')
@@ -147,7 +151,7 @@ export async function deliverAccountReplicas(env: Env, telegramUserId?: string):
     FROM account_replication_outbox AS o
     ${source}
     ${hasPasswordRoles ? 'LEFT JOIN password_account_role AS pr ON u.id IS NULL AND pr.user_id = CAST(u.replication_key AS INTEGER)' : ''}
-    WHERE o.next_attempt_at <= ?
+    WHERE (o.next_attempt_at <= ? ${firstAttemptDue})
       ${upgraded ? 'AND (u.id IS NOT NULL OR o.full_snapshot = 1)' : ''}
       ${byAccount ? 'AND u.telegram_user_id = ?' : ''}
     ORDER BY o.next_attempt_at, o.telegram_user_id

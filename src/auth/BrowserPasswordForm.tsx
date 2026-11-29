@@ -52,9 +52,7 @@ export function BrowserPasswordForm({ initialMode, onSignedIn, onBack }: {
       const status = reason instanceof ApiError ? reason.status : 0;
       if (status === 409) setError('Этот логин уже занят.');
       else if (status === 400) setError('Проверьте логин и пароль.');
-      else if (status === 401) setError(created
-        ? 'Проверьте пароль. Если данные ещё синхронизируются, повторите вход чуть позже.'
-        : 'Неверный логин или пароль.');
+      else if (status === 401) setError('Неверный логин или пароль.');
       else setError(mode === 'register' ? 'Регистрация временно недоступна.' : 'Вход временно недоступен.');
     } finally {
       window.clearTimeout(timeout);

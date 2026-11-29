@@ -9,8 +9,9 @@ import os
 import re
 from uuid import uuid4
 
-from replica_store import ReplicaWriteError, connect, save, verify_schema
+from replica_store import ReplicaWriteError, connect, register_password_account, save, verify_schema
 
+PASSWORD_REGISTER_PATH = "/auth/password/register"
 SECRET_ENV = "MEZFIT_ACCOUNT_REPLICATION_SECRET"
 SECRET_PATTERN = re.compile(r"[A-Za-z0-9_-]{43}")
 MAX_SAFE_INTEGER = 2**53 - 1
@@ -194,7 +195,60 @@ def runtime_store():
                    ydb.iam.MetadataUrlCredentials())
 
 
+def password_registration(event):
+    if os.environ.get("MEZFIT_PASSWORD_AUTH_ENABLED") != "true":
+        return error(404, "PASSWORD_AUTH_DISABLED")
+    if event.get("httpMethod") != "POST":
+        return error(405, "METHOD_NOT_ALLOWED")
+    headers = event.get("headers")
+    if not isinstance(headers, dict):
+        return error(403, "ORIGIN_MISMATCH")
+    def header(name):
+        values = [value for key, value in headers.items() if key.lower() == name]
+        return values[0] if len(values) == 1 and isinstance(values[0], str) else ""
+    host = header("host").lower()
+    hosts = os.environ.get("MEZFIT_PASSWORD_HOSTS", "").split(",")
+    if host not in hosts or not host or header("origin") != f"https://{host}":
+        return error(403, "ORIGIN_MISMATCH")
+
+    try:
+        body = event.get("body")
+        if not isinstance(body, str) or len(body) > 1400 or header("content-type").split(";")[0].lower() != "application/json":
+            return error(400, "INVALID_REGISTRATION")
+        raw = base64.b64decode(body, validate=True) if event.get("isBase64Encoded") is True else body.encode("utf-8")
+        if len(raw) > 1024:
+            return error(400, "INVALID_REGISTRATION")
+        data = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_fields)
+        if not isinstance(data, dict) or data.keys() != {"login", "password", "role"}:
+            return error(400, "INVALID_REGISTRATION")
+        login, password, role = data["login"], data["password"], data["role"]
+        if (not isinstance(login, str) or not re.fullmatch(r"[A-Za-z0-9_]{1,32}", login)
+                or not isinstance(password, str) or not 8 <= len(password.encode("utf-16-le")) // 2 <= 128
+                or role not in ROLE_NAMES):
+            return error(400, "INVALID_REGISTRATION")
+        password_bytes = password.encode("utf-8")
+    except (ValueError, RecursionError):
+        return error(400, "INVALID_REGISTRATION")
+
+    try:
+        from argon2.low_level import Type, hash_secret
+        from secrets import token_bytes
+
+        verifier = hash_secret(password_bytes, token_bytes(16), time_cost=2,
+                               memory_cost=19456, parallelism=1, hash_len=32, type=Type.ID).decode("ascii")
+        snapshot = json.dumps({"user": None, "roles": [role]}, sort_keys=True, separators=(",", ":"))
+        account_id = register_password_account(runtime_store(), login.lower(), verifier, snapshot)
+    except Exception as exc:
+        print(json.dumps({"event": "PASSWORD_REGISTRATION_FAILURE", "detail": ydb_error_kind(exc)}))
+        return error(503, "REGISTRATION_UNAVAILABLE")
+    if account_id is None:
+        return error(409, "LOGIN_TAKEN")
+    return reply(201, {"userId": account_id})
+
+
 def handler(event, context):
+    if event.get("path") == PASSWORD_REGISTER_PATH:
+        return password_registration(event)
     correlation_id = request_id(event)
     secret = os.environ.get(SECRET_ENV, "")
     if not SECRET_PATTERN.fullmatch(secret):

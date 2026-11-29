@@ -10,7 +10,7 @@ The function uses only the official Telegram HTTPS JWKS. A warm instance keeps k
 
 1. In [Prepare MezFit Browser Telegram Login](https://github.com/buropotok/mezfit/actions/workflows/prepare-mezfit-browser-login.yml) on `main`, run `action=popup`, `mode=preview`, with an empty `confirm`. The operator checks the active diagnostics version and gateway contract. If a nonce bucket already exists, it checks ownership, private access, the expiration rule and the policy. Preview makes no writes.
 2. Run `action=popup`, `mode=apply`, `confirm=ENABLE_MEZFIT_BROWSER_LOGIN_POPUP`. The existing deploy service account needs permission to create the dedicated bucket, set its lifecycle and policy, and read these settings. The operator creates the separate private bucket and grants conditional `PutObject` under `used/` to the existing runtime service account through the bucket policy. The function uses a short-lived IAM token from its invocation context. Lockbox and folder-wide grants are left alone. The operator preserves the diagnostics version under `browser-login-pre-popup`, activates the reviewed version, and adds two POST methods to the current Gateway.
-3. After successful backend readback, run [Publish MezFit SPA to Yandex](https://github.com/buropotok/mezfit/actions/workflows/publish-yandex-spa.yml) with `PUBLISH_MEZFIT_WEB`. Use a normal browser on a BotFather-approved origin. Check Android Chrome, iOS Safari and desktop, including blocked or closed popups, retry, success, reload, logout and Mini App login. If a script policy is configured, allow the Telegram SDK from `https://oauth.telegram.org`. An opener that sets COOP needs `same-origin-allow-popups` for this login page.
+3. The [Yandex release](https://github.com/buropotok/mezfit/actions/workflows/deploy-mezfit-account-replica.yml) automatically publishes the SPA after backend readback. Use a normal browser on a BotFather-approved origin. Check Android Chrome, iOS Safari and desktop, including blocked or closed popups, retry, success, reload, logout and Mini App login. If a script policy is configured, allow the Telegram SDK from `https://oauth.telegram.org`. An opener that sets COOP needs `same-origin-allow-popups` for this login page.
 4. A failed sign-in displays sanitized `stage`, `code`, an optional `httpStatus` and `incidentId`. `jwks: timeout` means Yandex did not receive the keys in time. `jwt` means verification rejected the token. `challenge` identifies the one-time attempt or storage validation. The first real sign-in after publishing checks live reachability from the function. The diagnostics contain no JWT, authentication code, cookie, credentials or user data.
 5. To roll back, run `action=popup-rollback`, `mode=preview`, then `mode=apply`, `confirm=ROLLBACK_MEZFIT_BROWSER_LOGIN_POPUP`. This removes the two POST methods and restores the verified diagnostics version. An already-published SPA uses the original flow when the popup endpoint responds with HTTP 404/405. The private bucket remains in place and its lifecycle rule expires markers.
 
@@ -268,10 +268,8 @@ fails without relaxing policy and requires the owner to grant the minimum bootst
 activation rather than overwriting it. Function configuration drift blocks
 automatic upgrade until explicitly reviewed.
 
-After merging the PR and activating the four routes, run the existing
-`Publish MezFit SPA to Yandex` workflow with
-`PUBLISH_MEZFIT_WEB` **again**, so the new browser-login React screen
-is actually served on Yandex. Cloudflare deploy continues separately.
+The regular Yandex release publishes the current main SPA after backend
+readback. The Cloudflare legacy deployment runs independently.
 
 ## Diagnosing TELEGRAM_LOGIN_VERIFICATION_FAILED after callback
 

@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { deliverAccountReplicas } from './account-replication';
-import { registerPasswordAccount } from './password-registration';
+import { argon2id } from '@noble/hashes/argon2.js';
 
 const require = createRequire(import.meta.url);
 const { _test: { handleBrowserRequest, verified } } = require('../../tools/yandex-infrastructure/browser-auth/index.js');
@@ -13,13 +13,6 @@ const cookieName = '__Host-mz_browser_session';
 const password = 'fixture password';
 let sqlite;
 let env;
-
-function request(login, secret = password, role = 'coach') {
-  return new Request('https://worker.example/api/auth/password/register', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ login, password: secret, role }),
-  });
-}
 
 function browser(path, options = {}) {
   return {
@@ -36,7 +29,6 @@ beforeEach(() => {
     '0036_password_credentials.sql', '0037_unify_account_replication.sql', '0038_password_account_role.sql',
   ]) sqlite.exec(readFileSync(new URL('../../migrations/' + file, import.meta.url), 'utf8'));
   env = {
-    MEZFIT_PASSWORD_AUTH_ENABLED: 'true',
     MEZFIT_ACCOUNT_REPLICATION_SECRET: 'fixture',
     DB_BINDING: {
       prepare(sql) {
@@ -74,13 +66,21 @@ afterEach(() => {
   sqlite.close();
 });
 
-it('creates an account and role, replicates them, and issues a Dexie token for the verified browser cookie', async () => {
-  const registered = await registerPasswordAccount(request('Example'), env);
-  expect(registered.status).toBe(201);
-  const { userId } = await registered.json();
+it('preserves login and the signed Dexie subject for a previously registered D1 account', async () => {
+  const userId = String(2 ** 52);
+  const salt = Buffer.alloc(16, 7);
+  const hash = argon2id(password, salt, { m: 19456, t: 2, p: 1, dkLen: 32 });
+  const phc = value => Buffer.from(value).toString('base64').replace(/=+$/, '');
+  const verifier = '$argon2id$v=19$m=19456,t=2,p=1$' + phc(salt) + '$' + phc(hash);
+  sqlite.prepare('INSERT INTO password_credentials (user_id, login, pass_hash) VALUES (?, ?, ?)')
+    .run(BigInt(userId), 'example', verifier);
+  sqlite.prepare('INSERT INTO password_account_role (user_id, role) VALUES (?, ?)').run(BigInt(userId), 'coach');
   expect(Number(userId)).toBeGreaterThanOrEqual(2 ** 52);
   expect(Number.isSafeInteger(Number(userId))).toBe(true);
   const account = sqlite.prepare('SELECT * FROM password_credentials').get();
+  sqlite.exec(readFileSync(new URL('../../migrations/0039_close_d1_password_registration.sql', import.meta.url), 'utf8'));
+  expect(() => sqlite.prepare('INSERT INTO password_credentials (user_id, login, pass_hash) VALUES (?, ?, ?)')
+    .run(BigInt(userId) + 1n, 'another', verifier)).toThrow('PASSWORD_REGISTRATION_MOVED');
   expect(account).toMatchObject({ user_id: Number(userId), app_user_id: null, login: 'example' });
   expect(account.pass_hash).toMatch(/^\$argon2id\$v=19\$/);
   expect(account.pass_hash).not.toContain(password);
@@ -156,19 +156,7 @@ it('creates an account and role, replicates them, and issues a Dexie token for t
   expect(tokenFetch).toHaveBeenCalledTimes(1);
 });
 
-it('rejects case-insensitive duplicates and rolls back the account when its role cannot be saved', async () => {
-  expect((await registerPasswordAccount(request('Example'), env)).status).toBe(201);
-  expect((await registerPasswordAccount(request('eXAMPLE'), env)).status).toBe(409);
-  expect((await registerPasswordAccount(request('invalid login'), env)).status).toBe(400);
-  sqlite.exec("CREATE TRIGGER reject_role BEFORE INSERT ON password_account_role BEGIN SELECT RAISE(ABORT, 'test failure'); END;");
-  expect((await registerPasswordAccount(request('Other'), env)).status).toBe(503);
-  expect(sqlite.prepare('SELECT login FROM password_credentials').all()).toEqual([{ login: 'example' }]);
-  expect(sqlite.prepare('SELECT * FROM password_account_role').all()).toHaveLength(1);
-  expect(sqlite.prepare('SELECT * FROM account_replication_outbox').all()).toHaveLength(1);
-});
-
 it('keeps password routes disabled by default and handles a missing or unavailable replica', async () => {
-  expect((await registerPasswordAccount(request('Example'), { ...env, MEZFIT_PASSWORD_AUTH_ENABLED: undefined })).status).toBe(404);
   const login = browser('/auth/password/login');
   const read = vi.fn(async () => []);
   vi.stubEnv('MEZFIT_PASSWORD_AUTH_ENABLED', undefined);
@@ -178,28 +166,5 @@ it('keeps password routes disabled by default and handles a missing or unavailab
   expect((await handleBrowserRequest(login, {}, vi.fn(), read)).statusCode).toBe(401);
   read.mockRejectedValueOnce(new Error('unavailable'));
   expect((await handleBrowserRequest(login, {}, vi.fn(), read)).statusCode).toBe(503);
-  expect(sqlite.prepare('SELECT * FROM password_credentials').all()).toEqual([]);
-});
-
-it('allows registration preflights and returns readable errors to approved SPA origins', async () => {
-  const url = 'https://mezfit.buropotok.workers.dev/api/auth/password/register';
-  for (const origin of ['https://mezfit.online', 'https://mezfit.ru']) {
-    const headers = { Origin: origin, 'Access-Control-Request-Method': 'POST',
-      'Access-Control-Request-Headers': 'content-type' };
-    const preflight = await registerPasswordAccount(new Request(url, { method: 'OPTIONS', headers }), env);
-    expect(preflight.status).toBe(204);
-    expect(preflight.headers.get('Access-Control-Allow-Origin')).toBe(origin);
-    expect(preflight.headers.get('Access-Control-Allow-Methods')).toBe('POST');
-    const invalid = await registerPasswordAccount(new Request(url, {
-      method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' }, body: '{}',
-    }), env);
-    expect(invalid.status).toBe(400);
-    expect(invalid.headers.get('Access-Control-Allow-Origin')).toBe(origin);
-  }
-  const denied = await registerPasswordAccount(new Request(url, {
-    method: 'OPTIONS', headers: { Origin: 'https://untrusted.example' },
-  }), env);
-  expect(denied.status).toBe(403);
-  expect(denied.headers.has('Access-Control-Allow-Origin')).toBe(false);
   expect(sqlite.prepare('SELECT * FROM password_credentials').all()).toEqual([]);
 });

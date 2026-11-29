@@ -2,7 +2,6 @@ import { internalUserIdFromCloudId } from '../../shared/approved-relationship';
 import type { UserRow } from './account-profile';
 
 export const PASSWORD_USER_ID_MIN = 2 ** 52;
-const MAX_ALLOCATION_ATTEMPTS = 8;
 
 interface AccountIdentityRow {
   user_id: number;
@@ -157,19 +156,4 @@ export async function linkedTelegramAccount(db: D1Database, cloudId: string): Pr
     throw new Error('TELEGRAM_ACCOUNT_MAPPING_CONFLICT');
   }
   return { appUserId: row.app_user_id, telegramId: row.telegram_user_id };
-}
-
-/**
- * The future caller must atomically insert the candidate using the primary key.
- * Return false only for a user_id collision, and propagate all other failures.
- */
-export async function allocatePasswordUserId(insert: (userId: number) => Promise<boolean>): Promise<number> {
-  const random = new Uint32Array(2);
-  for (let attempt = 0; attempt < MAX_ALLOCATION_ATTEMPTS; attempt++) {
-    crypto.getRandomValues(random);
-    // Use exactly 52 random bits to cover the entire reserved interval uniformly.
-    const candidate = PASSWORD_USER_ID_MIN + (random[0] & 0xfffff) * 2 ** 32 + random[1];
-    if (await insert(candidate)) return candidate;
-  }
-  throw new Error('PASSWORD_USER_ID_ALLOCATION_EXHAUSTED');
 }
