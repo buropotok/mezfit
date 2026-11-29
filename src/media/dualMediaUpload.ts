@@ -10,13 +10,14 @@ import {
 const inFlightReplicas = new Set<string>();
 const inFlightRecovery = new Set<string>();
 
-async function attemptReplica(file: File, entry: DiscussionMediaCacheEntry, provider: MediaReplicaProvider): Promise<boolean> {
+async function attemptReplica(file: File, entry: DiscussionMediaCacheEntry, provider: MediaReplicaProvider, browserSession = false): Promise<boolean> {
   const identity = `${entry.accountId}:${entry.storageKey}:${provider}`;
   if (inFlightReplicas.has(identity)) return false;
   inFlightReplicas.add(identity);
   try {
-    if (provider === 'yandex') await uploadDirectMedia(file, { retryKey: entry.storageKey });
-    else await uploadCloudflareMedia(file, { retryKey: entry.storageKey });
+    const options = { retryKey: entry.storageKey, ...(browserSession ? { browserSubject: entry.accountId } : {}) };
+    if (provider === 'yandex') await uploadDirectMedia(file, options);
+    else await uploadCloudflareMedia(file, options);
     await confirmMediaReplica(entry.accountId, entry.storageKey, provider).catch(() => undefined);
     return true;
   } catch {
@@ -34,8 +35,8 @@ async function attemptReplica(file: File, entry: DiscussionMediaCacheEntry, prov
  */
 export async function uploadMirroredDiscussionMedia(
   file: File,
-  { accountId, retryKey, signal, preview }: {
-    accountId: string; retryKey: string; signal?: AbortSignal; preview?: DiscussionPhotoPreview;
+  { accountId, retryKey, signal, preview, browserSession = false }: {
+    accountId: string; retryKey: string; signal?: AbortSignal; preview?: DiscussionPhotoPreview; browserSession?: boolean;
   },
 ): Promise<UploadedMedia> {
   const entry = { accountId, storageKey: retryKey, mimeType: validateDirectMedia(file), sizeBytes: file.size };
@@ -76,7 +77,7 @@ export async function uploadMirroredDiscussionMedia(
         const url = confirmed && directMediaUrl(storageKey);
         if (url) return { key: storageKey, url, contentType: mimeType, sizeBytes, fileName: variant.file.name };
         const upload = provider === 'yandex' ? uploadDirectMedia : uploadCloudflareMedia;
-        const uploaded = await upload(variant.file, { retryKey: storageKey, signal: transfer.signal });
+        const uploaded = await upload(variant.file, { retryKey: storageKey, signal: transfer.signal, ...(browserSession ? { browserSubject: accountId } : {}) });
         const confirmation = confirmMediaReplica(accountId, storageKey, provider);
         if (preview) await confirmation;
         else await confirmation.catch(() => undefined);
@@ -144,7 +145,7 @@ function canResumeMediaReplicas(): boolean {
 
 /** Called from the authenticated application lifecycle; never waits on React components. */
 export async function resumeMediaReplicaUploads(
-  accountId: string, isPhotoPublished?: (storageKey: string) => Promise<boolean>,
+  accountId: string, isPhotoPublished?: (storageKey: string) => Promise<boolean>, browserSession = false,
 ): Promise<void> {
   if (inFlightRecovery.has(accountId) || !canResumeMediaReplicas()) return;
   inFlightRecovery.add(accountId);
@@ -163,7 +164,7 @@ export async function resumeMediaReplicaUploads(
       const providers: MediaReplicaProvider[] = [];
       if (!task.yandexConfirmedAt) providers.push('yandex');
       if (!task.yandexOnly && !task.r2ConfirmedAt && isDiscussionMediaBackupEnabled()) providers.push('r2');
-      await Promise.all(providers.map(provider => attemptReplica(file, task, provider)));
+      await Promise.all(providers.map(provider => attemptReplica(file, task, provider, browserSession)));
     }
   } catch {
     // No background retry failure may block the Mini App shell.
