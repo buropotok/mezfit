@@ -73,14 +73,14 @@ it('preserves login and the signed Dexie subject for a previously registered D1 
   const phc = value => Buffer.from(value).toString('base64').replace(/=+$/, '');
   const verifier = '$argon2id$v=19$m=19456,t=2,p=1$' + phc(salt) + '$' + phc(hash);
   sqlite.prepare('INSERT INTO password_credentials (user_id, login, pass_hash) VALUES (?, ?, ?)')
-    .run(Number(userId), 'example', verifier);
-  sqlite.prepare('INSERT INTO password_account_role (user_id, role) VALUES (?, ?)').run(Number(userId), 'coach');
+    .run(BigInt(userId), 'example', verifier);
+  sqlite.prepare('INSERT INTO password_account_role (user_id, role) VALUES (?, ?)').run(BigInt(userId), 'coach');
   expect(Number(userId)).toBeGreaterThanOrEqual(2 ** 52);
   expect(Number.isSafeInteger(Number(userId))).toBe(true);
   const account = sqlite.prepare('SELECT * FROM password_credentials').get();
   sqlite.exec(readFileSync(new URL('../../migrations/0039_close_d1_password_registration.sql', import.meta.url), 'utf8'));
   expect(() => sqlite.prepare('INSERT INTO password_credentials (user_id, login, pass_hash) VALUES (?, ?, ?)')
-    .run(Number(userId) + 1, 'another', verifier)).toThrow('PASSWORD_REGISTRATION_MOVED');
+    .run(BigInt(userId) + 1n, 'another', verifier)).toThrow('PASSWORD_REGISTRATION_MOVED');
   expect(account).toMatchObject({ user_id: Number(userId), app_user_id: null, login: 'example' });
   expect(account.pass_hash).toMatch(/^\$argon2id\$v=19\$/);
   expect(account.pass_hash).not.toContain(password);
