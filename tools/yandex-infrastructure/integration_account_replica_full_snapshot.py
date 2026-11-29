@@ -11,6 +11,8 @@ from unittest.mock import patch
 
 import ydb
 
+from deploy_account_replica import prepare_replica_database
+
 sys.path.insert(0, str(Path(__file__).with_name("account-replica")))
 from replica_store import connect, register_password_account, save, verify_schema
 import index as receiver
@@ -24,6 +26,13 @@ class FullReplicaContracts(unittest.TestCase):
         cls.addClassCleanup(driver.stop)
         cls.addClassCleanup(pool.stop)
         verify_schema(cls.store, create=True)
+
+    def test_deploy_prepares_a_populated_replica_database(self):
+        self.assertEqual(save(self.store, "34575", 1, "{}", (None, "release_check", "fixture", "active")),
+                         ("applied", 1))
+        prepare_replica_database("grpc://localhost:2136", "/local", ydb.AnonymousCredentials())
+        self.assertEqual(save(self.store, "34575", 1, "{}", (None, "release_check", "fixture", "active")),
+                         ("duplicate", 1))
 
     def test_promotes_existing_row_and_revokes_verifier_without_losing_profile(self):
         key, profile = "45677", '{"roles":["client"],"user":{"id":1}}'

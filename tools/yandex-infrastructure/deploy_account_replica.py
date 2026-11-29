@@ -515,6 +515,40 @@ def activate_browser_identity(api, folder, gateway, spec, deploy_sa, browser_sa,
     return function_id
 
 
+def prepare_replica_database(endpoint, database_path, credentials):
+    import ydb
+    from replica_store import connect, verify_schema
+
+    def check_credentials(session):
+        query = """
+            SELECT COUNT(*) AS duplicate_count FROM (
+                SELECT login FROM account_replica WHERE login IS NOT NULL
+                GROUP BY login HAVING COUNT(*) > 1
+            ) AS duplicates;
+        """
+        with session.transaction(ydb.SerializableReadWrite()) as tx:
+            return tx.execute(query, commit_tx=True,
+                              settings=ydb.BaseRequestSettings().with_timeout(10))[0].rows[0].duplicate_count
+
+    stage = "connect to YDB"
+    try:
+        store = connect(endpoint, database_path, credentials, timeout=15)
+        pool, driver, _ = store
+        try:
+            stage = "create or verify the replica schema"
+            verify_schema(store, create=True)
+            stage = "check for duplicate reserved logins"
+            if pool.retry_operation_sync(check_credentials):
+                raise WebHostingError("YDB contains duplicate reserved logins; resolve before releasing password registration.")
+        finally:
+            pool.stop()
+            driver.stop()
+    except WebHostingError:
+        raise
+    except Exception as exc:
+        raise WebHostingError(f"Account replica deployment could not {stage} ({type(exc).__name__}).") from None
+
+
 def main():
     folder = os.environ.get("YC_FOLDER_ID", "")
     deploy_sa = os.environ.get("YC_DEPLOY_SA_ID", "")
@@ -570,31 +604,8 @@ def main():
 
     sys.path.insert(0, str(SOURCE))
     import ydb
-    from replica_store import connect, verify_schema
-    try:
-        store = connect(endpoint, database_path, ydb.AccessTokenCredentials(token), timeout=15)
-        try:
-            verify_schema(store, create=True)
-            def check_credentials(session):
-                query = """
-                    SELECT COUNT(*) AS duplicate_count FROM (
-                        SELECT login FROM account_replica WHERE login IS NOT NULL
-                        GROUP BY login HAVING COUNT(*) > 1
-                    ) AS duplicates;
-                """
-                with session.transaction(ydb.SerializableReadWrite()) as tx:
-                    return tx.execute(query, commit_tx=True,
-                                      settings=ydb.BaseRequestSettings().with_timeout(10))[0].rows[0].duplicate_count
-            if pool.retry_operation_sync(check_credentials):
-                raise WebHostingError("YDB contains duplicate reserved logins; resolve before releasing password registration.")
-        finally:
-            pool, driver, _ = store
-            pool.stop()
-            driver.stop()
-    except WebHostingError:
-        raise
-    except Exception:
-        raise WebHostingError("Account replica table creation or schema readback failed; check YDB deploy permissions.") from None
+
+    prepare_replica_database(endpoint, database_path, ydb.AccessTokenCredentials(token))
 
     function = ensure(api, FUNCTIONS, folder, "functions", NAME)
     if function.get("status") != "ACTIVE":
