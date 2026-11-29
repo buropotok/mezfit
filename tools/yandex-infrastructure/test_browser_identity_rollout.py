@@ -68,6 +68,11 @@ class BrowserIdentityRolloutTests(unittest.TestCase):
             version.update(id=f"next{len(self.versions)}", status="ACTIVE", tags=payload["tag"])
             self.versions.append(version)
             return {"id": version["id"]}
+        if url.endswith(":removeTag"):
+            version_id = url.removeprefix(deploy.VERSIONS + "/").removesuffix(":removeTag")
+            version = next(version for version in self.versions if version["id"] == version_id)
+            version["tags"].remove(payload["tag"])
+            return {}
         version_id = url.removeprefix(deploy.VERSIONS + "/").removesuffix(":setTag")
         tag = payload["tag"]
         for version in self.versions:
@@ -97,3 +102,46 @@ class BrowserIdentityRolloutTests(unittest.TestCase):
             self.assertEqual(active["environment"]["MEZFIT_BROWSER_YDB_IDENTITY_ENABLED"], "true")
         self.activate()
         self.assertEqual(len(self.writes), 4)
+
+    def test_cleans_old_deployment_tags_without_changing_rollback_versions_or_working_tags(self):
+        old_tag = "identity-0-" + "a" * 20
+        unrelated_tag = "identity-manual"
+        self.versions[0]["tags"].extend([old_tag, "identity-0-" + "c" * 20, unrelated_tag, "browser-rollback"])
+        self.versions[1]["tags"].append("identity-1-" + "b" * 20)
+        original = self.api
+
+        def checked_api(url, label, payload=None):
+            if url == deploy.VERSIONS:
+                self.assertEqual(payload["tag"], [])
+            if url.endswith(":removeTag"):
+                self.assertIn(deploy.BROWSER_AUTH_TAG, self.versions[0]["tags"])
+                self.assertIn(deploy.DEXIE_TOKEN_TAG, self.versions[1]["tags"])
+            return original(url, label, payload)
+
+        with patch.object(self, "api", side_effect=checked_api):
+            self.activate()
+        self.assertEqual(self.writes[:3], [f"{deploy.VERSIONS}/old0:removeTag",
+                                           f"{deploy.VERSIONS}/old0:removeTag",
+                                           f"{deploy.VERSIONS}/old1:removeTag"])
+        self.assertEqual(self.versions[0]["tags"], [unrelated_tag, "browser-rollback"])
+        self.assertEqual(self.versions[1]["tags"], [])
+        self.assertEqual([version["id"] for version in self.versions[:2]], ["old0", "old1"])
+
+    def test_retry_reuses_a_prepared_version_without_a_candidate_tag(self):
+        original = self.api
+
+        def interrupt_second_publication(url, label, payload=None):
+            if url == deploy.VERSIONS and self.writes:
+                raise WebHostingError("fixture interrupted publication")
+            return original(url, label, payload)
+
+        with patch.object(self, "api", side_effect=interrupt_second_publication):
+            with self.assertRaisesRegex(WebHostingError, "fixture interrupted publication"):
+                self.activate()
+        self.assertEqual(self.writes, [deploy.VERSIONS])
+        self.assertEqual(self.versions[2]["tags"], [])
+
+        self.activate()
+
+        self.assertEqual(self.writes.count(deploy.VERSIONS), 2)
+        self.assertEqual(deploy.select_tagged_version(self.versions, deploy.BROWSER_AUTH_TAG)["id"], "next2")
