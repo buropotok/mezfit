@@ -9,7 +9,7 @@ export const BASE2_YANDEX_MEDIA = STORAGE + 'base2/v1/';
 export function resolveExerciseMediaReference(reference: string | null, browserSession: boolean): string | null {
   if (!browserSession || !reference) return reference;
   const match = BASE1_REFERENCE.exec(reference);
-  if (!match) return reference;
+  if (!match) return reference.startsWith('/api/exercise-media/gym_keeper_apk/') ? null : reference;
   const revision = approvedMediaRelease.datasetGitRevision;
   if (match[2] && match[2] !== revision) return null;
   return STORAGE + 'base1/' + revision + '/' + match[1] + '.gif';
