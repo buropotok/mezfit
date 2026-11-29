@@ -157,13 +157,14 @@ export async function handleDiscussionR2MediaRoute(request: Request, env: Discus
   } catch {
     return jsonError(400, 'INVALID_JSON');
   }
-  const delegated = typeof raw === 'object' && raw !== null && 'delegation' in raw;
+  const envelope = typeof raw === 'object' && raw !== null && 'delegation' in raw ? raw : null;
+  const delegated = envelope !== null;
   let actorId: string | null;
   let signedAt: Date | undefined;
-  if (delegated) {
-    if (request.headers.has('Origin') || Object.keys(raw).length !== 1) return jsonError(403, 'MEDIA_FORBIDDEN');
+  if (envelope) {
+    if (request.headers.has('Origin') || Object.keys(envelope).length !== 1) return jsonError(403, 'MEDIA_FORBIDDEN');
     const proof = await verifyDiscussionMediaDelegation(
-      raw.delegation, env.MEZFIT_MEDIA_DELEGATION_PUBLIC_KEY, 'r2-' + path.split('/').at(-1),
+      envelope.delegation, env.MEZFIT_MEDIA_DELEGATION_PUBLIC_KEY, 'r2-' + path.split('/').at(-1),
     );
     if (!proof) return jsonError(401, 'UNAUTHORIZED');
     actorId = proof.actorId;
