@@ -27,6 +27,22 @@ describe('browser Dexie token diagnostic', () => {
       .resolves.toEqual({ status: 200, subjectMatches: false });
   });
 
+  it('compares a password session token with its canonical account subject', async () => {
+    const expectedSubject = 'tg:5000000000000001';
+    const token = {
+      type: 'tokens', userType: 'prod', claims: { sub: expectedSubject },
+      accessToken: 'must-not-return', refreshToken: 'must-not-return', accessTokenExpiration: 123456,
+    };
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json(token))
+      .mockResolvedValueOnce(Response.json({ ...token, claims: { sub: 'tg:123' } })));
+    const { signal } = new AbortController();
+    await expect(checkBrowserDexieCloudToken('public-key', { expectedSubject }, signal))
+      .resolves.toEqual({ status: 200, subjectMatches: true });
+    await expect(checkBrowserDexieCloudToken('public-key', { expectedSubject }, signal))
+      .resolves.toEqual({ status: 200, subjectMatches: false });
+  });
+
   it('retains the HTTP status for rejected or invalid responses', async () => {
     vi.stubGlobal('fetch', vi.fn<typeof fetch>()
       .mockResolvedValueOnce(new Response(null, { status: 401 }))
