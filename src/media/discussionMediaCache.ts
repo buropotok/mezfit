@@ -11,6 +11,8 @@ export const DISCUSSION_VIDEO_THUMBNAIL_CACHE_MAX_BYTES = 8 * 1024 * 1024;
 
 export interface DiscussionMediaCacheEntry {
   accountId: string;
+  /** Explicit account-auth channel; never persisted as a credential. */
+  browserSession?: boolean;
   storageKey: string;
   mimeType: string;
   sizeBytes: number;
