@@ -458,9 +458,15 @@ proof допустим менее 20 секунд, не продлевает с�
 
 Перед включением необходимо отдельно согласовать и подготовить:
 - публичный ключ MEZFIT_MEDIA_DELEGATION_PUBLIC_KEY в обоих подписантах,
-  приватный MEZFIT_MEDIA_DELEGATION_PRIVATE_KEY в защищённом Browser Auth;
+  приватный ключ PKCS#8 (P-256, base64url без padding) в защищённом Lockbox
+  `mezfit-browser-discussion-media`, entry `private_key`. Публичный ключ SPKI
+  (base64url без padding) задаётся repository variable `MEZFIT_MEDIA_DELEGATION_PUBLIC_KEY`;
+  существующие Deploy Mezfit и Deploy Yandex media gateway доставляют его подписантам;
 - отдельную версию Browser Auth с tag browser-discussion-media, настройками
-  MEZFIT_BROWSER_MEDIA_ENABLED=true и MEZFIT_YANDEX_MEDIA_SIGNER_URL;
+  MEZFIT_BROWSER_MEDIA_ENABLED=true и MEZFIT_YANDEX_MEDIA_SIGNER_URL. Использовать
+  workflow Activate browser discussion media с подтверждением
+  `ACTIVATE_BROWSER_DISCUSSION_MEDIA` на main после подготовки Lockbox и подписантов;
+  оператор не создаёт IAM grants и не получает payload секрета;
 - точный Gateway POST, определённый browser_discussion_media_route, без изменения
   остальных routes, и проверку CORS/Range на используемых доменах;
 - авторизованные тесты обоих подписантов, R2 membership и взаимной совместимости
@@ -470,5 +476,10 @@ VITE_DISCUSSION_BROWSER_MEDIA_ENABLED выключен по умолчанию. 
 после этих проверок; smoke без cookie проверяет наличие маршрута и отказ
 неавторизованному запросу, но не готовность подписантов. Откат UI — снять флаг
 и опубликовать клиент; откат серверных версий/маршрута — отдельная операция.
-Не переписывать ключи существующих черновиков; восстановление черновика,
-созданного в другом канале авторизации, требует отдельной проверки.
+Не переписывать ключи существующих черновиков. Legacy ключи без sender hash
+можно дописать через Telegram; новые одиночные browser audio/video с sender hash
+дописываются через браузер. Для несовместимого канала UI предлагает повторить
+в исходном канале или удалить и заново добавить вложение; очередь сохраняет
+задачу до совместимого канала. Фото с sender hash и пары Full/Preview совместимы
+между каналами для одного аккаунта. Уже опубликованные вложения читаются обоими
+каналами по прежнему контракту.
