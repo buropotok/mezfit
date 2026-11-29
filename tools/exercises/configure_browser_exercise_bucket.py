@@ -6,6 +6,7 @@ import json
 import os
 import re
 from copy import deepcopy
+from http.client import IncompleteRead
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, build_opener
 from xml.etree import ElementTree as ET
@@ -44,21 +45,27 @@ def decode_policy(raw):
         raise RuntimeError("Shared bucket policy missing or invalid; refusing to replace it.") from None
 
 
+def normalize_values(value):
+    # S3 permits both scalar and array forms for these string-valued fields.
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, list) and all(isinstance(item, str) for item in value):
+        return sorted(value)
+    return value
+
+
 def rule_signature(rule):
     rule = deepcopy(rule)
     for key in ("Action", "NotAction", "Resource", "NotResource"):
-        value = rule.get(key)
-        if isinstance(value, str):
-            rule[key] = [value]
-        elif isinstance(value, list) and all(isinstance(item, str) for item in value):
-            rule[key] = sorted(value)
+        if key in rule:
+            rule[key] = normalize_values(rule[key])
     for key in ("Principal", "NotPrincipal"):
         if isinstance(rule.get(key), dict):
-            for name, value in rule[key].items():
-                if isinstance(value, str):
-                    rule[key][name] = [value]
-                elif isinstance(value, list) and all(isinstance(item, str) for item in value):
-                    rule[key][name] = sorted(value)
+            rule[key] = {name: normalize_values(value) for name, value in rule[key].items()}
+    if isinstance(rule.get("Condition"), dict):
+        for operator, keys in rule["Condition"].items():
+            if isinstance(keys, dict):
+                rule["Condition"][operator] = {key: normalize_values(value) for key, value in keys.items()}
     return json.dumps(rule, sort_keys=True, separators=(",", ":"))
 
 
@@ -176,12 +183,14 @@ class BucketConfig:
                 if method == "GET" and kind == "cors" and error.code == 404:
                     try:
                         root = ET.fromstring(error.read(LIMIT))
-                        if root.findtext("Code") == "NoSuchCORSConfiguration":
+                        for element in root.iter():
+                            element.tag = element.tag.removeprefix(S3_NS)
+                        if root.tag == "Error" and root.findtext("Code") == "NoSuchCORSConfiguration":
                             return None
                     except ET.ParseError:
                         pass
                 raise RuntimeError(f"Bucket {kind} {method}: HTTP {error.code}; check existing service account permissions.") from None
-        except (URLError, OSError):
+        except (URLError, OSError, IncompleteRead):
             raise RuntimeError(f"Bucket {kind} {method}: response unavailable.") from None
 
     def read(self):
