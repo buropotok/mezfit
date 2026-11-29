@@ -46,7 +46,8 @@ function response(statusCode, status, fields = {}) {
 }
 
 exports.handler = async function (event) {
-  if (event.httpMethod !== 'POST' || (event.body && event.body !== 'verify')) {
+  const operation = event.queryStringParameters?.probe;
+  if (event.httpMethod !== 'POST' || !['sign', 'verify'].includes(operation)) {
     return response(400, 'INVALID_PROBE_INVOCATION');
   }
   const key = process.env.MEZFIT_MEDIA_DELEGATION_PRIVATE_KEY;
@@ -66,7 +67,7 @@ exports.handler = async function (event) {
     const fixtureId = createHash('sha256').update('mezfit-infrastructure-media-probe-v1:' + installed).digest('hex');
     const storageKey = 'mvp-media/' + sender + '/' + fixtureId;
     const claims = { version: 1, actorId, storageKey, contentType, sizeBytes: fixture.length };
-    if (event.body === 'verify') {
+    if (operation === 'verify') {
       stage = 'R2_VERIFY';
       const proof = signMediaDelegation(key, { ...claims, issuedAt: Math.floor(Date.now() / 1000),
         audience: 'mezfit-r2-media', operation: 'r2-verify' });
