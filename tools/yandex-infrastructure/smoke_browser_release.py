@@ -40,6 +40,10 @@ def main():
                     {"error": {"code": "INVALID_REGISTRATION" if enabled else "PASSWORD_AUTH_DISABLED"}}, post=True)
     expect_contract(opener, "/auth/password/login", 400 if enabled else 404,
                     {"error": "INVALID_REQUEST" if enabled else "NOT_FOUND"}, post=True)
+    for path in ("/auth/start", "/auth/callback"):
+        expect_contract(opener, path, 410, {"error": "TELEGRAM_BROWSER_LOGIN_RETIRED"})
+        # Popup POSTs share the same exact routes in the current production Gateway.
+        expect_contract(opener, path, 410, {"error": "TELEGRAM_BROWSER_LOGIN_RETIRED"}, post=True)
     expect_contract(opener, "/auth/session", 401, {"authenticated": False})
     expect_contract(opener, "/api/dexie-cloud/tokens", 401,
                     {"error": {"code": "UNAUTHORIZED", "message": "Browser authentication required"}}, post=True)
