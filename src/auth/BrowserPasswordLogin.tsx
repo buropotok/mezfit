@@ -21,7 +21,11 @@ export function BrowserPasswordLogin({ onPasswordSession }: {
   useEffect(() => {
     let active = true;
     const controller = new AbortController();
-    const timeout = window.setTimeout(() => controller.abort(), SESSION_CHECK_TIMEOUT_MS);
+    const timeout = window.setTimeout(() => {
+      active = false;
+      controller.abort();
+      setState({ status: 'unavailable', message: 'Сервер не успел ответить.' });
+    }, SESSION_CHECK_TIMEOUT_MS);
     void getBrowserSession(controller.signal).then(identity => {
       if (!active || controller.signal.aborted) return;
       if (identity?.telegramUserId === null) {
