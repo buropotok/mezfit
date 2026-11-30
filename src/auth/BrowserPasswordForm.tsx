@@ -3,10 +3,9 @@ import { ApiError, loginBrowserAccount, registerBrowserAccount, type Role } from
 import { Button, Radio, Text, TextInput } from '../ui';
 import type { PasswordBrowserIdentity } from './browserSession';
 
-export function BrowserPasswordForm({ initialMode, onSignedIn, onBack }: {
+export function BrowserPasswordForm({ initialMode, onSignedIn }: {
   initialMode: 'login' | 'register';
   onSignedIn: (identity: PasswordBrowserIdentity) => void;
-  onBack: () => void;
 }) {
   const [mode, setMode] = useState(initialMode);
   const [login, setLogin] = useState('');
@@ -64,7 +63,7 @@ export function BrowserPasswordForm({ initialMode, onSignedIn, onBack }: {
   }
 
   return <form className="stack" onSubmit={event => void submit(event)}>
-    <Text variant="headline">{mode === 'register' ? 'Регистрация' : 'Вход по логину и паролю'}</Text>
+    {mode === 'register' && <Text variant="headline">Регистрация</Text>}
     {created && <Text role="status">Аккаунт создан. Войдите с тем же логином и паролем.</Text>}
     <TextInput label="Логин" name="username" value={login} onChange={event => setLogin(event.target.value)}
       autoComplete="username" autoCapitalize="none" spellCheck={false} required maxLength={32} disabled={busy} />
@@ -80,6 +79,10 @@ export function BrowserPasswordForm({ initialMode, onSignedIn, onBack }: {
     <Button type="submit" disabled={busy}>
       {busy ? 'Подождите…' : mode === 'register' ? 'Создать аккаунт' : 'Войти'}
     </Button>
-    <Button variant="secondary" disabled={busy} onClick={onBack}>Назад</Button>
+    <Button variant="secondary" disabled={busy} onClick={() => {
+      setError('');
+      setCreated(false);
+      setMode(mode === 'login' ? 'register' : 'login');
+    }}>{mode === 'login' ? 'Зарегистрироваться' : 'Вернуться ко входу'}</Button>
   </form>;
 }
