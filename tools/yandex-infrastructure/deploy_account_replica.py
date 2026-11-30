@@ -457,9 +457,10 @@ def activate_browser_identity(api, folder, gateway, spec, deploy_sa, browser_sa,
         raise WebHostingError("Existing active browser auth function is required.")
     function_id = browser["id"]
     tags = [BROWSER_AUTH_TAG, DEXIE_TOKEN_TAG]
-    if spec["paths"].get(DISCUSSION_MEDIA_PATH) == browser_discussion_media_route(function_id, deploy_sa):
+    paths = normalize_gateway_readback(spec, gateway.get("domain"), domains)["paths"]
+    if paths.get(DISCUSSION_MEDIA_PATH) == browser_discussion_media_route(function_id, deploy_sa):
         tags.append(DISCUSSION_MEDIA_TAG)
-    if spec["paths"].get(LOGIN_URL_PATH) == browser_login_url_route(function_id, deploy_sa):
+    if paths.get(LOGIN_URL_PATH) == browser_login_url_route(function_id, deploy_sa):
         tags.append(LOGIN_URL_TAG)
 
     # Check data access with the browser account before publishing or moving any serving tag.
