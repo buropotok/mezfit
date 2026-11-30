@@ -100,6 +100,7 @@ class BrowserIdentityRolloutTests(unittest.TestCase):
             active = deploy.select_tagged_version(self.versions, tag)
             self.assertEqual(active["secrets"], self.versions[n]["secrets"])
             self.assertEqual(active["environment"]["MEZFIT_BROWSER_YDB_IDENTITY_ENABLED"], "true")
+            self.assertEqual(active["environment"]["MEZFIT_BROWSER_PASSWORD_ONLY"], "true")
         self.activate()
         self.assertEqual(len(self.writes), 4)
 
