@@ -39,7 +39,8 @@ class BrowserDiscussionMediaContracts(unittest.TestCase):
             "entrypoint": "index.handler", "status": "ACTIVE", "description": fingerprint,
             "resources": {"memory": "268435456"},
             "environment": {"MEZFIT_BROWSER_YDB_IDENTITY_ENABLED": "true", "MEZFIT_AUTH_HOSTS": "mezfit.online",
-                            "DEXIE_CLOUD_DB_URL": "https://example.dexie.cloud"},
+                            "DEXIE_CLOUD_DB_URL": "https://example.dexie.cloud",
+                            "MEZFIT_BROWSER_PASSWORD_ONLY": "true"},
             "secrets": [session, {"environmentVariable": "DEXIE_CLOUD_CLIENT_SECRET"}],
         }
         fields = candidate_fields(baseline, "function1", "runtime1", private,
@@ -47,6 +48,7 @@ class BrowserDiscussionMediaContracts(unittest.TestCase):
         self.assertEqual(fields["secrets"], [session, private])
         self.assertNotIn("DEXIE_CLOUD_DB_URL", fields["environment"])
         self.assertEqual(fields["environment"]["MEZFIT_BROWSER_MEDIA_ENABLED"], "true")
+        self.assertEqual(fields["environment"]["MEZFIT_BROWSER_PASSWORD_ONLY"], "true")
         for url in ("https://attacker.invalid/signer1", "https://functions.yandexcloud.net/signer1?x=y"):
             with self.assertRaises(WebHostingError):
                 candidate_fields(baseline, "function1", "runtime1", private, url, fingerprint)
