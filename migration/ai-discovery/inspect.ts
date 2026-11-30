@@ -81,8 +81,8 @@ function summarize(root: Record<string, unknown>): SanitizedSample | null {
       }
       return true;
     }
-    if (value === null) field.types.add('null');
-    if (typeof value === 'string' || typeof value === 'boolean' || typeof value === 'number') field.types.add(typeof value);
+    const scalar = value === null ? 'null' : typeof value;
+    if (scalar === 'null' || scalar === 'string' || scalar === 'boolean' || scalar === 'number') field.types.add(scalar);
     return true;
   }
   if (!visit('', root)) return null;

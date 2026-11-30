@@ -106,7 +106,7 @@ https://github.com/buropotok/mezfit/actions/runs/44094545908
 | R2 JSON result write/readback для processor | **Done для v1, SHA-256/readback подтверждены** |
 | `MIGRATION_PROCESSOR_SMOKE_OK` | **Получен в независимом run 44156101755** |
 | MIG-03 Adapter Engine / registry / два synthetic adapters | **Merged/deployed; fixture и nested cloud smoke passed** |
-| AI Discovery / AI Adapter Builder | **Planned, только типизированная граница кандидатов** |
+| AI Discovery / AI Adapter Builder | **MIG-06**, ограниченный JSON, кандидаты и ручной OpenAI smoke |
 | Чтение реального Gym Keeper `.dbi` | **Формат не подтверждён** |
 | Импорт Program / Diary JSON | **Схема образца не подтверждена** |
 | Нормализация в модель Mezfit | **Будущий этап** |
@@ -521,7 +521,8 @@ Amount — safe integer, peerId — null или ссылка на item в люб
 и несовместимую версию, готовит типизированное описание структуры и проверяет
 согласие перед обращением к провайдеру. Ответ проходит проверку схемы и
 независимых синтетических фикстур. Кандидат имеет статус `unverified`
-и не содержит исполняемых методов. Реальный AI ожидает согласования.
+и не содержит исполняемых методов. OpenAI подключён для ручной
+проверки на синтетическом образце из GitHub Actions.
 
 ~~~text
 Unknown format
@@ -537,8 +538,8 @@ unknown input, несовместимые версии, malformed/schema/referen
 безопасности, происхождения и допустимости данных, затем обычные CI и
 cloud acceptance. Декларативные mappings предпочтительны там, где достаточны.
 Бинарный формат может потребовать отдельно проверенного decoder.
-LLM provider, стоимость, API-доступ и среда исполнения остаются отдельными
-решениями. Доступен тестовый провайдер без сети. Допуск реализации в реестр
+Для пользовательских экспортов отдельно согласуются стоимость,
+политика данных и среда исполнения. Доступен тестовый провайдер без сети. Допуск реализации в реестр
 остаётся отдельным изменением после ревью.
 
 ## 8. Логирование и операционная наблюдаемость — обязательный контракт
@@ -634,7 +635,7 @@ LLM provider, стоимость, API-доступ и среда исполне�
 | **Бизнес-план импорта (MIG-05)** | **Dry-run реализован** | [MezfitImportPlan v1](docs/architecture/migration-import-plan-contract.md) с отбором тренировок по периоду, зависимостями, PLAN/FACT и отчётом | Предпросмотр, проверка контракта и fixtures; отдельные этапы для подтверждения, публикации, временных клиентов и сверки упражнений |
 | **3. Доказать реальные форматы** | Planned, независимо от MIG-03 | Обезличенные samples, magic/schema, versioned compatibility matrix, фикстуры | Экспорт из реального Gym Keeper |
 | **4. Адаптеры реальных источников, начиная с Gym Keeper** | Planned | Decoders по подтверждённым format/version и независимым samples | MIG-03 и этап 3 |
-| **AI Discovery / Adapter Builder** | Planned | Исследование неизвестного формата, candidate → validation gate → reviewed registry | Решение по AI API/стоимости/приватности и образцы |
+| **AI Discovery / Adapter Builder** | MIG-06, синтетический smoke | Исследование ограниченного JSON, проверка кандидата, подготовка к ручному допуску | Статус живого smoke и политика пользовательских экспортов |
 | **5. Канонизация и preview** | Planned | Модель Mezfit, стабильная ID mapping, PLAN/FACT, date/units, warnings/loss report, pre-import diff | Подтверждённая структура, доменные контракты |
 | **6. Авторизованная публикация** | Planned, требует продуктового решения | Ограниченный import service, realm authorization, idempotent commit, rollback/recovery | Согласование способа записи в Dexie Cloud/ACL |
 | **7. Пользовательский UX** | Planned | Выбор источника/цели, загрузка, прогресс, предпросмотр, подтверждение, статус/ошибки | Этапы 4–6, auth integration |
