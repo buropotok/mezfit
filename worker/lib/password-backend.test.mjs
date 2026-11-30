@@ -58,6 +58,7 @@ beforeEach(() => {
   vi.stubEnv('TG_OIDC_CLIENT_ID', '12345');
   vi.stubEnv('TG_OIDC_CLIENT_SECRET', 'fixture-oidc');
   vi.stubEnv('MEZFIT_PASSWORD_AUTH_ENABLED', 'true');
+  vi.stubEnv('MEZFIT_BROWSER_PASSWORD_ONLY', 'true');
 });
 
 afterEach(() => {
