@@ -47,7 +47,7 @@ import { BotStartScreen } from './invite/BotStartScreen';
 import { Button as KonstaButton } from 'konsta/react';
 import { Button, GlassSurfaceProvider, Text } from './ui';
 import type { PasswordBrowserIdentity } from './auth/browserSession';
-import { BrowserTelegramLogin } from './auth/BrowserTelegramLogin';
+import { BrowserPasswordLogin } from './auth/BrowserPasswordLogin';
 import { ClientWorkoutProvider } from './workout/ClientWorkoutContext';
 import { PlannedWorkoutStartProvider } from './workout/PlannedWorkoutStartContext';
 import { WorkoutCompletionProvider } from './workout/WorkoutCompletionContext';
@@ -391,7 +391,7 @@ function AppSession({ onSignedOut }: { onSignedOut: () => void }) {
   if (state.status === 'loading') return <main className="center"><p>Подключаем Mezfit…</p></main>;
 
   if (state.status === 'outside-telegram') {
-    return <BrowserTelegramLogin onPasswordSession={openPasswordWorkspace} />;
+    return <BrowserPasswordLogin onPasswordSession={openPasswordWorkspace} />;
   }
 
   if (state.status === 'error') {
