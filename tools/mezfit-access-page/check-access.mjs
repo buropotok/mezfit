@@ -1,52 +1,42 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { connectionAdvice, initializeAccessPage, probeNetwork, MEZFIT_URL, TELEGRAM_SDK_URL } from './access.js';
+import {
+  resolveDestination, initializeAccessPage, probeNetwork, MEZFIT_URL, HEALTH_URL, HEALTH_MARKER,
+} from './access.js';
 
-test('only approved HTTPS endpoints are checked', () => {
-  assert.equal(MEZFIT_URL, 'https://mezfit.online/');
-  assert.equal(TELEGRAM_SDK_URL, 'https://oauth.telegram.org/js/telegram-login.js?6');
-});
+const healthy = () => ({ status: 200, ok: true, text: async () => HEALTH_MARKER });
+const tick = () => new Promise(resolve => setImmediate(resolve));
 
-test('no warning for two reachable services', () => {
-  assert.equal(connectionAdvice('up', 'up'), null);
-});
-
-test('a blocked Mezfit site suggests VPN change regardless of Telegram', () => {
-  for (const telegram of ['up', 'down', 'checking']) {
-    const advice = connectionAdvice('down', telegram);
-    assert.match(advice.title, /Mezfit/);
-    assert.match(advice.description, /VPN/);
-  }
-});
-
-test('Telegram warning is shown only after site reachability', () => {
-  assert.equal(connectionAdvice('checking', 'down'), null);
-  assert.equal(connectionAdvice('up', 'checking'), null);
-  assert.match(connectionAdvice('up', 'down').title, /Telegram/);
-});
-
-test('opaque cross-origin response counts as network reachability without inspecting body', async () => {
+test('only the fixed approved HTTPS health endpoint is checked without credentials or redirects', async () => {
   let observed;
-  const fetchImpl = async (url, options) => {
+  assert.equal(HEALTH_URL, 'https://mezfit.online/health');
+  assert.equal(await probeNetwork(async (url, options) => {
     observed = { url, options };
-    return { type: 'opaque', ok: false };
-  };
-  assert.equal(await probeNetwork(TELEGRAM_SDK_URL, fetchImpl, 1000), true);
-  assert.equal(observed.url, TELEGRAM_SDK_URL);
+    return healthy();
+  }), true);
+  assert.equal(observed.url, HEALTH_URL);
   assert.equal(observed.options.method, 'GET');
-  assert.equal(observed.options.mode, 'no-cors');
+  assert.equal(observed.options.mode, 'cors');
   assert.equal(observed.options.credentials, 'omit');
   assert.equal(observed.options.cache, 'no-store');
+  assert.equal(observed.options.redirect, 'error');
+  assert.equal(observed.options.referrerPolicy, 'no-referrer');
 });
 
-test('a visible unsuccessful HTTP response is not treated as success', async () => {
-  assert.equal(await probeNetwork(MEZFIT_URL, async () => ({ type: 'basic', ok: false }), 1000), false);
+test('only the exact healthy 200 response permits automatic navigation', async () => {
+  for (const response of [
+    { type: 'opaque', status: 0, ok: false },
+    { status: 503, ok: false, text: async () => HEALTH_MARKER },
+    { status: 200, ok: true, text: async () => '<html>SPA fallback</html>' },
+    { status: 200, ok: true, text: async () => 'ok' },
+    { status: 204, ok: true, text: async () => HEALTH_MARKER },
+  ]) assert.equal(await probeNetwork(async () => response), false);
 });
 
-test('network error is nonfatal and returns unavailable', async () => {
-  assert.equal(await probeNetwork(MEZFIT_URL, async () => {
+test('network or CORS error is recoverable and returns unavailable', async () => {
+  assert.equal(await probeNetwork(async () => {
     throw new TypeError('Failed to fetch');
-  }, 1000), false);
+  }), false);
 });
 
 test('hung network request is aborted at the timeout', async () => {
@@ -57,70 +47,139 @@ test('hung network request is aborted at the timeout', async () => {
       reject(new Error('Aborted'));
     }, { once: true });
   });
-  assert.equal(await probeNetwork(MEZFIT_URL, fetchImpl, 10), false);
+  assert.equal(await probeNetwork(fetchImpl, 10), false);
   assert.equal(aborted, true);
 });
 
-test('browser UI shows Telegram option only when both paths are reachable', async () => {
+test('a late successful response after cancellation does not permit navigation', async () => {
+  const request = new AbortController();
+  const result = probeNetwork(async () => {
+    request.abort();
+    return healthy();
+  }, 1000, request.signal);
+  assert.equal(await result, false);
+});
+
+test('the allowlisted invitation context is preserved and all navigation stays on Mezfit', () => {
+  assert.equal(resolveDestination(''), MEZFIT_URL);
+  assert.equal(resolveDestination('?invite=invite_ab12-X&next=https://evil.example'),
+    'https://mezfit.online/invite/invite_ab12-X');
+  assert.equal(resolveDestination('?next=https://evil.example'), MEZFIT_URL);
+  for (const search of [
+    '?invite=', '?invite=x&invite=y', '?invite=%2F%2Fevil.example',
+    '?invite=..', '?invite=%3Fredirect%3Dhttps%3A%2F%2Fevil.example',
+    '?invite=' + 'x'.repeat(129),
+  ]) assert.equal(resolveDestination(search), null);
+});
+
+function browser(search = '') {
   const elements = new Map();
+  const documentEvents = {};
+  const windowEvents = {};
+  const destinations = [];
   function element(id) {
-    if (!elements.has(id)) {
-      elements.set(id, {
-        hidden: false,
-        textContent: '',
-        disabled: false,
-        dataset: {},
-        listeners: {},
-        classList: { toggle() {} },
-        addEventListener(name, callback) { this.listeners[name] = callback; },
-      });
-    }
+    if (!elements.has(id)) elements.set(id, {
+      hidden: id === 'retry', disabled: false, textContent: '', dataset: {}, listeners: {},
+      addEventListener(name, callback) { this.listeners[name] = callback; },
+    });
     return elements.get(id);
   }
   const doc = {
-    visibilityState: 'visible',
-    getElementById: element,
-    addEventListener() {},
+    visibilityState: 'visible', getElementById: element,
+    addEventListener(name, callback) { documentEvents[name] = callback; },
   };
-  let siteWorks = true;
-  let telegramWorks = true;
-  const fakeFetch = async url => {
-    if (url === MEZFIT_URL && !siteWorks) throw new Error('blocked site');
-    if (url === TELEGRAM_SDK_URL && !telegramWorks) throw new Error('blocked sdk');
-    return { type: 'opaque' };
+  const win = {
+    location: { search, replace(url) { destinations.push(url); } },
+    addEventListener(name, callback) { windowEvents[name] = callback; },
   };
-  const tick = () => new Promise(resolve => setImmediate(resolve));
-  initializeAccessPage(doc, fakeFetch);
-  await tick();
-  assert.equal(element('site-item').dataset.state, 'up');
-  assert.equal(element('telegram-item').dataset.state, 'up');
-  assert.equal(element('telegram-login').hidden, false);
-  assert.equal(element('notice').hidden, true);
+  return { doc, win, element, documentEvents, windowEvents, destinations };
+}
 
-  telegramWorks = false;
-  element('retry').listeners.click();
+test('healthy launch redirects immediately and preserves invitation', async () => {
+  const b = browser('?invite=Ab7xK9');
+  initializeAccessPage(b.doc, async () => healthy(), b.win);
   await tick();
-  assert.equal(element('site-item').dataset.state, 'up');
-  assert.equal(element('telegram-item').dataset.state, 'down');
-  assert.equal(element('telegram-login').hidden, true);
-  assert.match(element('notice-title').textContent, /Telegram/);
-
-  siteWorks = false;
-  telegramWorks = true;
-  element('retry').listeners.click();
+  assert.deepEqual(b.destinations, ['https://mezfit.online/invite/Ab7xK9']);
+  assert.equal(b.element('open-mezfit').href, b.destinations[0]);
+  b.windowEvents.online();
   await tick();
-  assert.equal(element('site-item').dataset.state, 'down');
-  assert.equal(element('telegram-login').hidden, true);
-  assert.match(element('notice-description').textContent, /VPN/);
-  assert.match(element('open-mezfit').textContent, /Попробовать открыть Mezfit/);
+  assert.equal(b.destinations.length, 1);
 });
 
-test('page links only to the intended app and does not collect passwords', async () => {
+test('blocked launch shows VPN recovery, retries on foreground, and does not lose the invite', async () => {
+  const b = browser('?invite=Ab7xK9');
+  let works = false;
+  try {
+    initializeAccessPage(b.doc, async () => works ? healthy() : { status: 503, ok: false }, b.win);
+    await tick();
+    assert.equal(b.element('entry-panel').dataset.state, 'down');
+    assert.match(b.element('entry-description').textContent, /VPN/);
+    assert.equal(b.element('retry').hidden, false);
+    assert.equal(b.element('open-mezfit').href, 'https://mezfit.online/invite/Ab7xK9');
+    assert.deepEqual(b.destinations, []);
+    b.doc.visibilityState = 'hidden';
+    b.documentEvents.visibilitychange();
+    works = true;
+    b.doc.visibilityState = 'visible';
+    b.documentEvents.visibilitychange();
+    await tick();
+    assert.deepEqual(b.destinations, ['https://mezfit.online/invite/Ab7xK9']);
+  } finally { b.windowEvents.pagehide(); }
+});
+
+test('automatic polling retries after failure without a user gesture', async () => {
+  const b = browser();
+  let requests = 0;
+  let navigated;
+  const done = new Promise(resolve => { navigated = resolve; });
+  b.win.location.replace = url => { b.destinations.push(url); navigated(); };
+  const guard = setTimeout(navigated, 1000);
+  try {
+    initializeAccessPage(b.doc, async () => ++requests === 1 ? { status: 503 } : healthy(), b.win, 10);
+    await done;
+    assert.equal(requests, 2);
+    assert.deepEqual(b.destinations, [MEZFIT_URL]);
+  } finally {
+    clearTimeout(guard);
+    b.windowEvents.pagehide();
+  }
+});
+
+test('manual retry is single-flight and pagehide cancels stale navigation', async () => {
+  const b = browser();
+  let requests = 0;
+  let release;
+  try {
+    initializeAccessPage(b.doc, async () => {
+      if (++requests === 1) return { status: 503 };
+      return new Promise(resolve => { release = resolve; });
+    }, b.win);
+    await tick();
+    b.element('retry').listeners.click();
+    b.element('retry').listeners.click();
+    assert.equal(requests, 2);
+    assert.equal(b.element('retry').disabled, true);
+    b.windowEvents.pagehide();
+    release(healthy());
+    await tick();
+    assert.deepEqual(b.destinations, []);
+  } finally { b.windowEvents.pagehide(); }
+});
+
+test('invalid invitation never automatically drops the context or probes the server', () => {
+  const b = browser('?invite=../anything');
+  let requests = 0;
+  initializeAccessPage(b.doc, async () => { requests++; return healthy(); }, b.win);
+  assert.equal(requests, 0);
+  assert.equal(b.element('entry-panel').dataset.state, 'invalid');
+  assert.deepEqual(b.destinations, []);
+});
+
+test('static page only links to Mezfit and does not collect credentials', async () => {
   const { readFile } = await import('node:fs/promises');
   const html = await readFile(new URL('./index.html', import.meta.url), 'utf8');
   assert.match(html, /href="https:\/\/mezfit\.online\/"/);
   assert.match(html, /id="retry"/);
-  assert.match(html, /id="telegram-login"/);
-  assert.doesNotMatch(html, /type="password"/);
-  assert.doesNotMatch(html, /googleapis|gtag|analytics|fetch\(/);
+  assert.match(html, /name="referrer" content="no-referrer"/);
+  assert.doesNotMatch(html, /type="password"|<form|oauth\.telegram|googleapis|gtag|analytics|fetch\(/);
 });
