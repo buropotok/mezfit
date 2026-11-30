@@ -287,10 +287,10 @@ def configure_route(api, patch, folder, gateway, original, route, *, path=ACCOUN
     fresh, specification = gateway_state(api, folder)
     if fresh["id"] != gateway["id"] or fresh["domain"] != gateway["domain"] or specification != original:
         raise WebHostingError("Gateway changed concurrently; retry after inspection.")
-    if specification["paths"].get(path) == route:
-        return
     domains = verified_gateway_domains(fresh, folder, api)
     specification = normalize_gateway_readback(specification, fresh["domain"], domains)
+    if specification["paths"].get(path) == route:
+        return
     if route is None:
         del specification["paths"][path]
     else:
@@ -300,12 +300,13 @@ def configure_route(api, patch, folder, gateway, original, route, *, path=ACCOUN
         "updateMask": "openapiSpec", "openapiSpec": json.dumps(specification, separators=(",", ":")),
     }), label)
     after, readback = gateway_state(api, folder)
+    normalized_readback = normalize_gateway_readback(readback, after["domain"], domains)
     if (after["id"] != gateway["id"] or after["domain"] != gateway["domain"]
-            or readback["paths"].get(path) != route):
+            or normalized_readback["paths"].get(path) != route):
         raise WebHostingError(f"Gateway route {path} failed readback.")
     # The service may enrich the OpenAPI metadata after an update.
     if (verified_gateway_domains(after, folder, api) != domains
-            or normalize_gateway_readback(readback, after["domain"], domains) != specification):
+            or normalized_readback != specification):
         raise WebHostingError("An existing Gateway route changed during Apply.")
 
 
