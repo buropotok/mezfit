@@ -54,7 +54,8 @@ def candidate_fields(baseline, function_id, runtime_id, binding, signer_url, fin
     fields = {key: baseline[key] for key in ("functionId", "runtime", "entrypoint", "resources", "serviceAccountId")}
     fields.update({key: baseline[key] for key in BROWSER_VERSION_OPTIONS if baseline.get(key)})
     allowed = ("MEZFIT_AUTH_HOSTS", "MEZFIT_PASSWORD_HOSTS", "MEZFIT_PASSWORD_AUTH_ENABLED",
-               "MEZFIT_BROWSER_YDB_IDENTITY_ENABLED", "MEZFIT_BROWSER_ACCOUNT_YDB_PATH")
+               "MEZFIT_BROWSER_YDB_IDENTITY_ENABLED", "MEZFIT_BROWSER_ACCOUNT_YDB_PATH",
+               "MEZFIT_BROWSER_PASSWORD_ONLY")
     fields.update(
         executionTimeout="28s",
         environment={**{key: baseline["environment"][key] for key in allowed if key in baseline["environment"]},
