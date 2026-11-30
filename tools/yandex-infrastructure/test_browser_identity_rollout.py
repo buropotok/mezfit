@@ -105,8 +105,8 @@ class BrowserIdentityRolloutTests(unittest.TestCase):
         self.assertEqual(len(self.writes), 4)
 
     def test_password_only_policy_also_reaches_media_and_login_url_tags(self):
-        for tag in (deploy.DISCUSSION_MEDIA_TAG, deploy.LOGIN_URL_TAG):
-            version = {**self.versions[0], "id": tag + "-old", "tags": [tag]}
+        for index, tag in enumerate((deploy.DISCUSSION_MEDIA_TAG, deploy.LOGIN_URL_TAG)):
+            version = {**self.versions[0], "id": f"optional{index}", "tags": [tag]}
             self.versions.append(version)
         self.spec["paths"][deploy.DISCUSSION_MEDIA_PATH] = deploy.browser_discussion_media_route("browserfn", "deployer")
         self.spec["paths"][deploy.LOGIN_URL_PATH] = deploy.browser_login_url_route("browserfn", "deployer")
