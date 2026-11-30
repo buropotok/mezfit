@@ -531,6 +531,7 @@ def activate_browser_identity(api, folder, gateway, spec, deploy_sa, browser_sa,
         environment = {**current["environment"], "MEZFIT_BROWSER_YDB_IDENTITY_ENABLED": "true",
                        "MEZFIT_BROWSER_ACCOUNT_YDB_PATH": database_path,
                        "MEZFIT_PASSWORD_AUTH_ENABLED": password_enabled,
+                       "MEZFIT_BROWSER_PASSWORD_ONLY": "true",
                        "MEZFIT_PASSWORD_HOSTS": ",".join(sorted(domains))}
         if current.get("description") == fingerprint and current["environment"] == environment:
             candidates[tag] = current
