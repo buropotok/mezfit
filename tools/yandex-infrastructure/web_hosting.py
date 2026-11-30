@@ -143,6 +143,24 @@ def gateway_spec(bucket):
     }
 
 
+ENTRY_HEALTH_PATH = "/health"
+ENTRY_HEALTH_MARKER = "mezfit-entry-ok-v1"
+
+
+def entry_health_route():
+    # A public, credentialless connectivity marker, not a database health check.
+    return {"get": {"x-yc-apigateway-integration": {
+        "type": "dummy",
+        "http_code": 200,
+        "http_headers": {
+            "content-type": "text/plain; charset=utf-8",
+            "cache-control": "no-store",
+            "access-control-allow-origin": "*",
+        },
+        "content": {"*": ENTRY_HEALTH_MARKER},
+    }}}
+
+
 LOGIN_URL_PATH = "/auth/telegram-login"
 LOGIN_URL_TAG = "browser-login-url"
 PASSWORD_REGISTER_PATH = "/auth/password/register"
@@ -425,6 +443,8 @@ def checked_gateway_spec(gateway, folder_id, bucket, api, *, reject_account_repl
             if path in paths:
                 expected_spec["paths"][path] = account_replica_route(
                     receiver.get("id"), os.environ.get("YC_DEPLOY_SA_ID", ""))
+    if isinstance(paths, dict) and ENTRY_HEALTH_PATH in paths:
+        expected_spec["paths"][ENTRY_HEALTH_PATH] = entry_health_route()
     expected = normalize_gateway_readback(expected_spec, gateway.get("domain"))
     normalized = normalize_gateway_readback(actual, gateway.get("domain"), approved_domains)
     differences = spec_diff_paths(expected, normalized)

@@ -5,7 +5,9 @@ on:
     paths:
       - "tools/mezfit-access-page/**"
       - ".github/workflows/check-mezfit-access-page.yml"
-      - ".github/workflows/deploy-gif-review-pages.yml"
+      - ".github/workflows/deploy-mezfit-entry.yml"
+      - "tools/yandex-infrastructure/web_hosting.py"
+      - "tools/yandex-infrastructure/smoke_entry_health.py"
 
 permissions:
   contents: read
@@ -15,5 +17,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
       - name: Review standalone access page contracts
         run: node --test tools/mezfit-access-page/check-access.mjs

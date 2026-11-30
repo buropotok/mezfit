@@ -25,6 +25,7 @@ from password_cutover import close_legacy_password_registration
 from web_hosting import (
     ACCOUNT_REPLICA_PATH, ACCOUNT_REPLICA_TAG, DEXIE_TOKEN_PATH, DEXIE_TOKEN_TAG, FUNCTIONS, GATEWAYS, PASSWORD_LOGIN_PATH, PASSWORD_REGISTER_PATH,
     DISCUSSION_MEDIA_PATH, DISCUSSION_MEDIA_TAG, browser_discussion_media_route,
+    ENTRY_HEALTH_PATH, entry_health_route,
     LOGIN_URL_PATH, LOGIN_URL_TAG, NAME_ACCOUNT_REPLICA_FUNCTION, NAME_BROWSER_AUTH_FUNCTION,
     NAME_GATEWAY, OPERATIONS, WebHostingError, NoRedirect, account_replica_route, await_operation, bucket_name,
     browser_login_url_route, browser_password_login_route, checked_gateway_spec, choose, normalize_gateway_readback, paged_list, resource_id, verified_gateway_domains,
@@ -286,25 +287,26 @@ def configure_route(api, patch, folder, gateway, original, route, *, path=ACCOUN
     fresh, specification = gateway_state(api, folder)
     if fresh["id"] != gateway["id"] or fresh["domain"] != gateway["domain"] or specification != original:
         raise WebHostingError("Gateway changed concurrently; retry after inspection.")
-    if specification["paths"].get(path) == route:
-        return
     domains = verified_gateway_domains(fresh, folder, api)
     specification = normalize_gateway_readback(specification, fresh["domain"], domains)
+    if specification["paths"].get(path) == route:
+        return
     if route is None:
         del specification["paths"][path]
     else:
         specification["paths"][path] = route
-    label = f"{'Remove' if route is None else 'Add'} exact POST {path} route"
+    label = f"{'Remove' if route is None else 'Add'} exact {path} route"
     await_operation(api, patch(f"{GATEWAYS}/{gateway['id']}", label, {
         "updateMask": "openapiSpec", "openapiSpec": json.dumps(specification, separators=(",", ":")),
     }), label)
     after, readback = gateway_state(api, folder)
+    normalized_readback = normalize_gateway_readback(readback, after["domain"], domains)
     if (after["id"] != gateway["id"] or after["domain"] != gateway["domain"]
-            or readback["paths"].get(path) != route):
+            or normalized_readback["paths"].get(path) != route):
         raise WebHostingError(f"Gateway route {path} failed readback.")
     # The service may enrich the OpenAPI metadata after an update.
     if (verified_gateway_domains(after, folder, api) != domains
-            or normalize_gateway_readback(readback, after["domain"], domains) != specification):
+            or normalized_readback != specification):
         raise WebHostingError("An existing Gateway route changed during Apply.")
 
 
@@ -682,6 +684,10 @@ def main():
         close_legacy_password_registration()
     configure_route(api, patch, folder, gateway, active_spec,
                     account_replica_route(function_id, deploy_sa), path=PASSWORD_REGISTER_PATH)
+    gateway, active_spec = gateway_state(api, folder)
+    if ENTRY_HEALTH_PATH not in active_spec["paths"]:
+        configure_route(api, patch, folder, gateway, active_spec,
+                        entry_health_route(), path=ENTRY_HEALTH_PATH)
 
 
 if __name__ == "__main__":

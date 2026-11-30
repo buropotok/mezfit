@@ -1,122 +1,130 @@
-/* Connectivity hints only. This is NOT authentication or an HTTP health check. */
+// Standalone entry gateway. No account data, cookies or external login SDK.
 export const MEZFIT_URL = 'https://mezfit.online/';
-export const TELEGRAM_SDK_URL = 'https://oauth.telegram.org/js/telegram-login.js?6';
+export const HEALTH_URL = new URL('health', MEZFIT_URL).href;
+export const HEALTH_MARKER = 'mezfit-entry-ok-v1';
+export const RETRY_INTERVAL_MS = 4000;
 
-/**
- * A browser-side, credentialless cross-origin GET. An opaque response proves
- * only that the network request completed, not that the service returned 200,
- * that JavaScript would execute or that login would succeed.
- */
-export async function probeNetwork(url, fetchImpl = fetch, timeoutMs = 6500) {
+export function resolveDestination(search) {
+  const values = new URLSearchParams(search).getAll('invite');
+  if (values.length === 0) return MEZFIT_URL;
+  // This is only transport validation; the application must validate the invite.
+  if (values.length !== 1 || !/^[A-Za-z0-9_-]{1,128}$/.test(values[0])) return null;
+  return new URL('invite/' + encodeURIComponent(values[0]), MEZFIT_URL).href;
+}
+
+export async function probeNetwork(fetchImpl = fetch, timeoutMs = 6500, signal) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const cancel = () => controller.abort();
+  if (signal?.aborted) return false;
+  signal?.addEventListener('abort', cancel, { once: true });
+  const timer = setTimeout(cancel, timeoutMs);
   try {
-    const response = await fetchImpl(url, {
+    const response = await fetchImpl(HEALTH_URL, {
       method: 'GET',
-      mode: 'no-cors',
+      mode: 'cors',
       credentials: 'omit',
       cache: 'no-store',
-      redirect: 'follow',
+      redirect: 'error',
+      referrerPolicy: 'no-referrer',
       signal: controller.signal,
     });
-    return response.type === 'opaque' || response.type === 'opaqueredirect' || response.ok === true;
+    if (response.status !== 200 || !response.ok) return false;
+    const body = await response.text();
+    return !controller.signal.aborted && body === HEALTH_MARKER;
   } catch {
     return false;
   } finally {
     clearTimeout(timer);
+    signal?.removeEventListener('abort', cancel);
   }
 }
 
-export function connectionAdvice(site, telegram) {
-  if (site === 'down') {
-    return {
-      title: 'Не удаётся подключиться к Mezfit',
-      description: 'Если у вас включён VPN, попробуйте отключить его или сменить сервер VPN. Затем проверьте соединение ещё раз.',
-    };
-  }
-  if (site === 'up' && telegram === 'down') {
-    return {
-      title: 'Telegram может быть недоступен',
-      description: 'Сайт открывается, но сервер входа Telegram не ответил на проверку. Попробуйте другое подключение или повторите проверку.',
-    };
-  }
-  return null;
-}
-
-const statusText = {
-  checking: 'Проверяем соединение…',
-  up: 'Соединение установлено',
-  down: 'Не удалось установить соединение',
-};
-
-export function initializeAccessPage(doc = document, fetchImpl = fetch) {
-  const siteItem = doc.getElementById('site-item');
-  const telegramItem = doc.getElementById('telegram-item');
-  const siteStatus = doc.getElementById('site-status');
-  const telegramStatus = doc.getElementById('telegram-status');
-  const telegramLink = doc.getElementById('telegram-login');
-  const notice = doc.getElementById('notice');
-  const noticeTitle = doc.getElementById('notice-title');
-  const noticeDescription = doc.getElementById('notice-description');
+export function initializeAccessPage(
+  doc = document,
+  fetchImpl = fetch,
+  win = window,
+  retryMs = RETRY_INTERVAL_MS,
+) {
+  const panel = doc.getElementById('entry-panel');
+  const title = doc.getElementById('page-title');
+  const description = doc.getElementById('entry-description');
+  const status = doc.getElementById('site-status');
   const openLink = doc.getElementById('open-mezfit');
   const retryButton = doc.getElementById('retry');
+  const target = resolveDestination(win.location.search);
+  const isInvite = target !== null && target !== MEZFIT_URL;
+  let activeRequest;
+  let timer;
+  let navigating = false;
 
-  let site = 'checking';
-  let telegram = 'checking';
-  let runId = 0;
-  let lastCheckedAt = 0;
+  openLink.href = target || MEZFIT_URL;
+  if (!target) {
+    panel.dataset.state = 'invalid';
+    title.textContent = 'Некорректная ссылка';
+    description.textContent = 'Попросите тренера отправить приглашение ещё раз.';
+    status.textContent = '';
+    openLink.textContent = 'Открыть Mezfit';
+    return;
+  }
 
-  function render() {
-    siteItem.dataset.state = site;
-    telegramItem.dataset.state = telegram;
-    siteStatus.textContent = statusText[site];
-    telegramStatus.textContent = statusText[telegram];
-
-    const advice = connectionAdvice(site, telegram);
-    notice.hidden = !advice;
-    if (advice) {
-      noticeTitle.textContent = advice.title;
-      noticeDescription.textContent = advice.description;
+  function render(state) {
+    panel.dataset.state = state;
+    if (state === 'down') {
+      title.textContent = 'Отключите VPN';
+      description.textContent = isInvite
+        ? 'Вы получили приглашение в Mezfit. Если включён VPN, попробуйте отключить его.'
+        : 'Не удалось подключиться к Mezfit. Если включён VPN, попробуйте отключить его.';
+      status.textContent = 'Ожидание подключения…';
+      retryButton.hidden = false;
+      openLink.hidden = false;
+    } else {
+      title.textContent = isInvite ? 'Открываем приглашение' : 'Открываем Mezfit';
+      description.textContent = 'Проверяем доступность сервера. Переход произойдёт автоматически.';
+      status.textContent = 'Проверяем соединение…';
+      retryButton.hidden = true;
+      openLink.hidden = true;
     }
+  }
 
-    const siteAvailable = site === 'up';
-    telegramLink.hidden = !siteAvailable || telegram !== 'up';
-    openLink.textContent = siteAvailable ? 'Открыть Mezfit ↗' : 'Попробовать открыть Mezfit ↗';
-    openLink.classList.toggle('action-primary', siteAvailable);
-    openLink.classList.toggle('action-secondary', !siteAvailable);
-    retryButton.disabled = site === 'checking' || telegram === 'checking';
+  function stop() {
+    clearTimeout(timer);
+    timer = undefined;
+    const request = activeRequest;
+    activeRequest = undefined;
+    request?.abort();
   }
 
   async function check() {
-    const current = ++runId;
-    site = 'checking';
-    telegram = 'checking';
-    render();
-    const tasks = [
-      probeNetwork(MEZFIT_URL, fetchImpl).then(ok => {
-        if (current !== runId) return;
-        site = ok ? 'up' : 'down';
-        render();
-      }),
-      probeNetwork(TELEGRAM_SDK_URL, fetchImpl).then(ok => {
-        if (current !== runId) return;
-        telegram = ok ? 'up' : 'down';
-        render();
-      }),
-    ];
-    await Promise.all(tasks);
-    if (current === runId) lastCheckedAt = Date.now();
+    if (navigating || activeRequest || doc.visibilityState === 'hidden') return;
+    clearTimeout(timer);
+    timer = undefined;
+    const request = new AbortController();
+    activeRequest = request;
+    retryButton.disabled = true;
+    const available = await probeNetwork(fetchImpl, 6500, request.signal);
+    if (activeRequest !== request) return;
+    activeRequest = undefined;
+    retryButton.disabled = false;
+    if (available) {
+      navigating = true;
+      win.location.replace(target);
+      return;
+    }
+    render('down');
+    timer = setTimeout(check, retryMs);
   }
 
   retryButton.addEventListener('click', () => { void check(); });
-
-  // Returning from a VPN switch may restore network access without a reload.
   doc.addEventListener('visibilitychange', () => {
-    if (doc.visibilityState === 'visible' && Date.now() - lastCheckedAt > 30_000) {
-      void check();
-    }
+    if (doc.visibilityState === 'hidden') stop();
+    else { void check(); }
   });
-
+  win.addEventListener('pagehide', stop);
+  win.addEventListener('pageshow', event => {
+    if (event.persisted) { navigating = false; void check(); }
+  });
+  win.addEventListener('online', () => { void check(); });
+  render('checking');
   void check();
 }
 

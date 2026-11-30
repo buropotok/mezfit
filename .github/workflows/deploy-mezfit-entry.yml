@@ -1,0 +1,91 @@
+name: Publish Mezfit entry (GitHub Pages)
+
+on:
+  workflow_run:
+    workflows: ["Deploy Mezfit account replica"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mezfit-entry-pages
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: >-
+      github.repository == 'buropotok/mezfit' &&
+      ((github.event_name == 'workflow_run' &&
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.head_repository.full_name == github.repository &&
+        github.event.workflow_run.head_branch == 'main' &&
+        (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch')) ||
+       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+        github.actor == github.repository_owner && github.triggering_actor == github.repository_owner))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Require current trusted main
+        id: current
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+        run: |
+          set -euo pipefail
+          current=$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq '.commit.sha')
+          if [[ "$current" == "$RELEASE_SHA" ]]; then
+            echo "release=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "release=false" >> "$GITHUB_OUTPUT"
+            echo "A newer main release supersedes this deployment."
+          fi
+      - uses: actions/checkout@v4
+        if: steps.current.outputs.release == 'true'
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          persist-credentials: false
+      - name: Verify the public connectivity marker before publishing
+        if: steps.current.outputs.release == 'true'
+        run: python3 tools/yandex-infrastructure/smoke_entry_health.py
+      - name: Assemble only the independent entry page
+        if: steps.current.outputs.release == 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p entry-site
+          for file in index.html styles.css access.js; do
+            cp "tools/mezfit-access-page/$file" entry-site/
+            test -s "entry-site/$file"
+          done
+      - uses: actions/configure-pages@v5
+        if: steps.current.outputs.release == 'true'
+      - uses: actions/upload-pages-artifact@v3
+        if: steps.current.outputs.release == 'true'
+        with:
+          path: entry-site
+      - name: Recheck main immediately before deployment
+        id: recheck
+        if: steps.current.outputs.release == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+        run: |
+          set -euo pipefail
+          current=$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq '.commit.sha')
+          if [[ "$current" == "$RELEASE_SHA" ]]; then
+            echo "release=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "release=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/deploy-pages@v4
+        if: steps.recheck.outputs.release == 'true'
+        id: deployment

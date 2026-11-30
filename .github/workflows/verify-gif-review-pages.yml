@@ -3,9 +3,9 @@ name: Verify GIF review Pages candidates
 on:
   pull_request:
     paths:
-      - ".github/workflows/deploy-gif-review-pages.yml"
-      - ".github/workflows/verify-gif-review-pages.yml"
-      - "tools/gif-review-pages/**"
+      - "tools/gif-review-pages/**/*.py"
+      - "tools/gif-review-pages/site/**"
+  workflow_dispatch:
 
 permissions:
   contents: read

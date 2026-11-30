@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
     <meta name="theme-color" content="#f6f8fc">
-    <meta name="description" content="Проверка доступности Mezfit и входа через Telegram.">
+    <meta name="description" content="Проверка подключения к приложению Mezfit.">
     <meta name="robots" content="noindex,nofollow">
     <meta name="referrer" content="no-referrer">
     <title>Mezfit — вход в приложение</title>
@@ -12,83 +12,29 @@
     <script type="module" src="./access.js"></script>
   </head>
   <body>
-    <div class="layout">
-      <header class="topbar">
-        <a class="brand" href="./" aria-label="Mezfit — главная">
-          <span class="brand-symbol" aria-hidden="true">M</span>
-          <span class="brand-name">mezfit<span class="brand-dot">.</span></span>
-        </a>
-        <span class="topbar-label">Доступ к приложению</span>
-      </header>
-
-      <main class="main">
-        <section class="entry-card" aria-labelledby="page-title">
-          <div class="introduction">
-            <div class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span> Доступ без лишних шагов</div>
-            <h1 id="page-title">Добро пожаловать<br>в Mezfit</h1>
-            <p class="lead">Проверим подключение к приложению и Telegram, чтобы подсказать удобный способ входа.</p>
-            <div class="privacy-line">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"></path>
-                <path d="m9 12 2 2 4-4"></path>
-              </svg>
-              Проверка выполняется в вашем браузере. Страница не запрашивает данные аккаунта и не хранит результаты.
-            </div>
-          </div>
-
-          <div class="check-panel" aria-label="Проверка доступности">
-            <div class="panel-heading">
-              <h2>Состояние подключения</h2>
-              <span class="panel-subtitle">Проверяем два сервиса</span>
-            </div>
-
-            <div class="checks" aria-live="polite" aria-atomic="false">
-              <div class="check-item" id="site-item" data-state="checking">
-                <span class="status-mark" aria-hidden="true"></span>
-                <div class="check-copy">
-                  <strong>Приложение Mezfit</strong>
-                  <span id="site-status">Проверяем соединение…</span>
-                </div>
-              </div>
-              <div class="check-item" id="telegram-item" data-state="checking">
-                <span class="status-mark" aria-hidden="true"></span>
-                <div class="check-copy">
-                  <strong>Вход через Telegram</strong>
-                  <span id="telegram-status">Проверяем соединение…</span>
-                </div>
-              </div>
-            </div>
-
-            <div class="notice" id="notice" role="status" hidden>
-              <span class="notice-icon" aria-hidden="true">!</span>
-              <div>
-                <strong id="notice-title"></strong>
-                <p id="notice-description"></p>
-              </div>
-            </div>
-
-            <div class="actions">
-              <a id="open-mezfit" class="action action-primary" href="https://mezfit.online/" rel="noreferrer">
-                Открыть Mezfit <span aria-hidden="true">↗</span>
-              </a>
-              <a id="telegram-login" class="action action-secondary" href="https://mezfit.online/" rel="noreferrer" hidden>
-                Продолжить через Telegram
-              </a>
-              <button id="retry" class="retry" type="button" disabled>
-                <span class="retry-icon" aria-hidden="true">↻</span> Проверить ещё раз
-              </button>
-            </div>
-
-            <p class="disclaimer">Проверка показывает доступность соединения, но не гарантирует успешную авторизацию. При необходимости можно открыть сайт напрямую.</p>
-          </div>
-        </section>
-        <p class="footnote">Нет необходимости отключать VPN, если всё работает.</p>
-      </main>
-
-      <footer class="footer">
-        <span>© Mezfit</span>
-        <span>Простая страница проверки соединения</span>
-      </footer>
-    </div>
+    <main class="layout">
+      <section id="entry-panel" class="entry-card" data-state="checking" aria-labelledby="page-title">
+        <div class="brand" aria-label="Mezfit">
+          <span class="brand-symbol type-title" aria-hidden="true">M</span>
+          <span class="type-title">mezfit<span class="brand-dot">.</span></span>
+        </div>
+        <div class="status-mark" aria-hidden="true">
+          <svg class="network-icon" width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M2 8.82a15 15 0 0 1 4.18-2.73M10.65 5.06A15 15 0 0 1 22 8.82M5 12.86a10 10 0 0 1 5.42-2.71M16.4 11.02A10 10 0 0 1 19 12.86M8.5 16.9a5 5 0 0 1 7 0M12 20h.01M3 3l18 18"/>
+          </svg>
+        </div>
+        <div role="status" aria-live="polite">
+          <h1 id="page-title" class="type-large-title">Открываем Mezfit</h1>
+          <p id="entry-description" class="type-body">Проверяем доступность сервера. Переход произойдёт автоматически.</p>
+          <p id="site-status" class="type-footnote">Проверяем соединение…</p>
+        </div>
+        <div class="actions">
+          <button id="retry" class="action action-primary type-body" type="button" hidden>Проверить подключение</button>
+          <a id="open-mezfit" class="action action-secondary type-body" href="https://mezfit.online/" rel="noreferrer">Попробовать открыть Mezfit</a>
+        </div>
+        <noscript><p class="type-footnote">Для автоматического перехода и сохранения приглашения включите JavaScript.</p></noscript>
+      </section>
+      <p class="type-caption footnote">© Mezfit</p>
+    </main>
   </body>
 </html>

@@ -9,29 +9,14 @@ queue remains accessible separately. No decisions are written automatically.
 The original 1,168/1,324 inventories are unchanged, as are exercise data,
 R2, the app, and Dexie Cloud.
 
-## Hosting and deployment
+## Hosting and deployment — retired
 
-- Source: tools/gif-review-pages/site/index.html.
-- Generator: tools/gif-review-pages/build_data.py (Python 3 standard library).
-- Deployment: .github/workflows/deploy-gif-review-pages.yml.
-- On merge to main, the dedicated workflow publishes the standalone static site.
-- Media URLs are pinned to the checkout commit SHA; candidate ranking is fingerprinted
-  by candidate_revision. Changes to catalogues do not automatically overwrite a
-  review session in progress; only the operator workflow/source changes or an
-  explicitly dispatched rebuild republish the candidate data.
-- Repository owner must enable **Settings → Pages → Build and deployment →
-  GitHub Actions**. Until this is enabled and the publishing workflow succeeds,
-  the proposed https://buropotok.github.io/mezfit/ address is NOT live.
-- For a manual rebuild use Actions → Publish GIF manual review (GitHub Pages)
-  → Run workflow and specify a successful all-scope GIF audit run ID. The default
-  is run 41322174596; its gif-visual-delta-report artifact expires after
-  GitHub retention. If it expires, run the GIF audit again and supply the new ID.
-- The Pages workflow downloads that artifact with the built-in, read-only
-  GITHUB_TOKEN. No Cloudflare, Dexie, secrets or privileged publication APIs.
-
-**Pages caution:** Each repository has one Pages site. This workflow publishes
-the repository's Pages root. Do not enable it if an unrelated site currently
-occupies that address without explicitly deciding to replace that site.
+The owner retired publication of the GIF review interface on 2026-11-30.
+The repository's single GitHub Pages site now belongs to the Mezfit entry
+page. Do not publish this review tool to that site. The generator, source,
+audit inputs and results below are retained for offline review and historical
+reproducibility; its independent generator checks remain available.
+See [Mezfit entry page](../mezfit-access-page/README.md) for active Pages deployment.
 
 ## Candidate provenance and limits
 
