@@ -286,8 +286,20 @@ export function useDiscussionMedia(repository: DiscussionPort, draft: ReturnType
         : undefined;
       if (active.current !== controller) return false;
       if (controller.signal.aborted) { setPhase('idle'); return false; }
-      const candidate = { ...next, ...(photoPreview ? { photoPreview } : {}), ...prepared, separate };
-      const selected = browserSession && !saved ? await bindBrowserSelection(candidate, repository.actorUserId) : candidate;
+      const candidate: Selection = { ...next, ...(photoPreview ? { photoPreview } : {}), ...prepared, separate };
+      let selected = candidate;
+      if (browserSession && !saved) {
+        try { selected = await bindBrowserSelection(candidate, repository.actorUserId); }
+        catch (reason) {
+          if (!controller.signal.aborted) {
+            const trace = selectionTrace(candidate);
+            trace.fields.pipelineStage = 'local-bind';
+            trace.fail('MEDIA_LOCAL_BIND_FAILED');
+            reportVideoRecordingFailure(APP_ERROR_CODES.MEDIA_SEND_LOCAL_SAVE, 'media', trace.snapshot(), repository.actorUserId);
+          }
+          throw reason;
+        }
+      }
       if (active.current !== controller || controller.signal.aborted) return false;
       if (onSelected?.() === false) { setPhase('idle'); return false; }
       setSelection(selected);
