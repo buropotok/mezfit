@@ -29,6 +29,11 @@ export class MediaPipelineTrace {
   snapshot(): MediaPipelineFields { this.finish(); return { ...this.fields }; }
 }
 
+/** Preserve the established error message while carrying a safe diagnostic reason. */
+export class LocalMediaValidationError extends Error {
+  constructor(readonly diagnosticCode: MediaPipelineDiagnosticCode) { super('INVALID_LOCAL_MEDIA'); }
+}
+
 const localErrorCodes = {
   QuotaExceededError: 'MEDIA_LOCAL_QUOTA_EXCEEDED',
   DataCloneError: 'MEDIA_LOCAL_DATA_CLONE',
@@ -52,6 +57,7 @@ export function localMediaFailure(reason: unknown): { code: MediaPipelineDiagnos
     const value = queue.shift();
     if (!value || typeof value !== 'object' || visited.has(value)) continue;
     visited.add(value);
+    if (value instanceof LocalMediaValidationError) return { code: value.diagnosticCode };
     const error = value as { name?: unknown; message?: unknown; inner?: unknown; cause?: unknown; failures?: unknown };
     if (error.message === 'MEDIA_REPLICA_MISMATCH') return { code: 'MEDIA_LOCAL_REPLICA_MISMATCH' };
     if (error.message === 'DISCUSSION_PHOTO_PREVIEW_MISSING') return { code: 'MEDIA_LOCAL_PREVIEW_MISSING' };
