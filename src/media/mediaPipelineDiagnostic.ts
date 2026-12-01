@@ -11,6 +11,7 @@ export function metric(value: number): string | undefined {
 /** Operation-local observations only. Does not change media selection, validation or retries. */
 export class MediaPipelineTrace {
   readonly fields: MediaPipelineFields;
+  expectedFailure = false;
   private running?: { field: Timing; start: number };
   constructor(fields: MediaPipelineFields = {}) { this.fields = { ...fields }; }
   start(stage: string, field: Timing) {
