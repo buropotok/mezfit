@@ -45,11 +45,11 @@ async function storeSelectedMedia(accountId: string, selected: Selection, trace:
   const entry = { accountId, storageKey, mimeType, sizeBytes };
   trace.start('local-save', 'localSaveMs');
   try {
-    if (!preview) await storeDiscussionMedia(entry, selected.file, true, code => trace.fail(code));
+    if (!preview) await storeDiscussionMedia(entry, selected.file, true);
     else {
       const thumbnail = selected.photoPreview ?? await readDiscussionMedia({ ...preview, accountId });
       if (!thumbnail) throw new Error('DISCUSSION_PHOTO_PREVIEW_MISSING');
-      await storeDiscussionPhoto(entry, selected.file, preview, thumbnail, mediaType === 'video-note', code => trace.fail(code));
+      await storeDiscussionPhoto(entry, selected.file, preview, thumbnail, mediaType === 'video-note');
     }
   } catch (reason) {
     const failure = localMediaFailure(reason);
@@ -63,7 +63,7 @@ function selectionTrace(selected: Selection) {
   return new MediaPipelineTrace({ ...selected.diagnostics, mediaKind: selected.metadata.mediaType,
     mediaMimeType: selected.metadata.mimeType, mediaSizeBytes: metric(selected.file.size),
     outputMimeType: selected.metadata.mimeType, outputSizeBytes: metric(selected.file.size),
-    outputDurationMs: selected.metadata.durationSeconds === undefined ? undefined : metric(selected.metadata.durationSeconds * 1000),
+    outputDurationMs: selected.metadata.durationSeconds == null ? undefined : metric(selected.metadata.durationSeconds * 1000),
   });
 }
 
