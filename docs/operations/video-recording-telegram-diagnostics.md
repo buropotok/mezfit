@@ -1,7 +1,6 @@
-# Temporary Telegram alerts for video recorder failures
+# Temporary Telegram alerts for media diagnostics
 
-The Telegram Mini App sends a **best-effort technical diagnostic** when the shared
-video-note recorder cannot start or complete a capture. The alert uses the existing
+The Telegram Mini App and authenticated browser application send **best-effort technical diagnostics** for media preparation, storage, recording and delivery failures, and temporary successful preparation/delivery measurements. The alert uses the existing
 Cloudflare Worker and Telegram bot. It does **not** send a video, recording audio,
 chat text, message/thread IDs, source URLs, session tokens, phone numbers,
 Telegram usernames, or participants' Telegram IDs.
@@ -32,7 +31,7 @@ and UTC timestamp. A Telegram HTML `<blockquote expandable>` contains:
   MIME/bitrate/size/duration on failure.
 
 Neither `navigator.mediaDevices.enumerateDevices` nor device/group IDs are read.
-Do not add IP address, location, identity values, freeform error stacks/messages,
+Do not add IP address, location, identity values other than the verified password-session login described below, freeform error stacks/messages,
 chat content, uploaded media, or Telegram initData to the report.
 
 Client delivery is de-duplicated for five minutes per error/profile. The server
@@ -103,9 +102,56 @@ also used for media-file decode/probe, recorded-video review, media transport an
 voice-recorder failures. The report profile is `media` or `voice`; only a stable
 support code plus bounded MIME, byte count, numeric media decoder state and upload
 stage/status may be added. File names, message contents, storage keys, URLs,
-identities, raw exceptions and uploaded bytes remain prohibited. The same
+identities (except the verified password-session login), raw exceptions and uploaded bytes remain prohibited. The same
 `VIDEO_RECORDING_REPORT_CHAT_ID` setting disables/enables all such notifications.
 The notification is best effort and never blocks user-visible error handling.
 
 User-facing errors use `(Код: CODE)` at the end. For the canonical code registry,
 legacy-code crosswalk and rollout scope, see [error-codes.md](error-codes.md).
+
+## Browser media pipeline diagnostics
+
+Password-authenticated browser users are identified in the private bot report by
+**login from the verified server-side session only**. Never trust a client login.
+Legacy Telegram-authenticated sessions without a password login retain the
+existing privacy contract; the browser report marks login unavailable. The
+same-origin Browser Auth media route accepts a bounded diagnostic operation,
+checks its session and optional expected subject, then signs an operation- and
+audience-specific short-lived proof using the existing media delegation key.
+The Worker verifies the signature and audience independently, validates the
+report, and forwards it to the existing private chat. A diagnostic proof is
+not a storage grant. No additional key, database migration or permission is needed.
+
+The report includes, where available:
+
+- OS/browser version, model or device family, user agent, screen, memory/CPU,
+  network, MediaRecorder MIME support, WebCodecs API availability, IndexedDB
+  availability and browser storage quota/usage (not device-wide free space).
+- Source and result MIME, size, duration, resolution/FPS, source codec IDs,
+  target bitrates, compression decision, per-profile MP4/WebM result.
+- Milliseconds for analysis, capability check, conversion initialization,
+  conversion (all attempts), output validation, preview, total preparation,
+  remux, local save, draft, upload, publish and send where applicable.
+- A stable root support code plus allowlisted failure reason, e.g.
+  VIDEO_ENCODER_UNAVAILABLE, VIDEO_COMPRESSION_INSUFFICIENT,
+  MEDIA_LOCAL_QUOTA_EXCEEDED, MEDIA_LOCAL_DATA_CLONE, MEDIA_LOCAL_MIME_MISMATCH.
+  The full diagnostic-only registry lives in shared/video-recording-diagnostic.ts.
+  Existing user-visible codes, including numeric code 10, remain unchanged.
+- MEDIA_PIPELINE_PREPARED and MEDIA_PIPELINE_COMPLETED are temporary success
+  measurements. Client throttling (five minutes) and server throttling (15 seconds)
+  are per account when known, profile, code and failure reason. Distinct reasons
+  are not suppressed as duplicates. Reports are best-effort, not an audit log.
+
+The browser may not reveal the precise iPhone model or OS version; unavailable
+information is not guessed. Optional capability enrichment is bounded and does
+not block the operation. Reports do not include media, filenames, URLs, storage
+keys, chat IDs, message IDs, raw errors or credentials. The existing destination
+setting disables both success and failure reports. Long reports are bounded to
+Telegram's message limit with an explicit truncation notice.
+
+Rollout after merge: run the existing owner-controlled **Enable browser discussion
+media** workflow on merged main with operation `enable` and confirmation
+`ACTIVATE_BROWSER_DISCUSSION_MEDIA`. The workflow installs the Worker and updated
+Browser Auth function before publishing the SPA. Until that is done, existing
+Browser Auth deployments may reject the new operation; diagnostic delivery remains
+best-effort. No live deployment is part of this PR.

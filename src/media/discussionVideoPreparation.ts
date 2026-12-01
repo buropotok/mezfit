@@ -3,6 +3,8 @@ import { DISCUSSION_MEDIA_KEY_PATTERN, DISCUSSION_PHOTO_PREVIEW_MAX_BYTES,
   discussionMediaSenderPrefix } from '../../shared/discussion-media-limits';
 import type { DiscussionMediaDraft } from '../data/cloud/discussion-media';
 import { createDirectMediaKey, validateDirectMedia } from './directMediaUpload';
+import { MediaPipelineTrace, metric } from './mediaPipelineDiagnostic';
+import type { MediaPipelineDiagnosticCode } from '../../shared/video-recording-diagnostic';
 
 const MiB = 1024 * 1024;
 const preparationError = (message: string) => new Error(withErrorCode(message, APP_ERROR_CODES.MEDIA_VIDEO_PREPARATION_FAILED));
@@ -100,7 +102,9 @@ function encodeVideoPreview(canvas: HTMLCanvasElement, type: string, quality: nu
   });
 }
 
-async function createDiscussionVideoPreview(file: Blob, duration: number, note: boolean, signal: AbortSignal) {
+async function createDiscussionVideoPreview(file: Blob, duration: number, note: boolean, signal: AbortSignal, trace: MediaPipelineTrace) {
+  trace.start('preview', 'previewMs');
+  trace.fail('VIDEO_PREVIEW_FRAME_FAILED');
   signal.throwIfAborted();
   const video = document.createElement('video');
   const canvas = document.createElement('canvas');
@@ -116,10 +120,14 @@ async function createDiscussionVideoPreview(file: Blob, duration: number, note: 
     const maxDuration = note ? 60 : 180;
     const measured = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : duration;
     if (measured <= 0 || measured > maxDuration + (note ? 0.2 : 0)) {
+      trace.expectedFailure = measured > maxDuration + (note ? 0.2 : 0);
       throw preparationError(note ? 'Видеокружок должен быть не длиннее 1 минуты.' : 'Видео должно быть не длиннее 3 минут.');
     }
     if (!video.videoWidth || !video.videoHeight) throw preparationError('В видео нет доступных кадров.');
     const playbackDuration = Math.min(maxDuration, measured);
+    Object.assign(trace.fields, { outputWidth: metric(video.videoWidth), outputHeight: metric(video.videoHeight),
+      outputDurationMs: metric(playbackDuration * 1000), ...(note ? { sourceWidth: metric(video.videoWidth),
+        sourceHeight: metric(video.videoHeight), sourceDurationMs: metric(playbackDuration * 1000) } : {}) });
     if (!await captureOrientedVideoFrame(canvas, file, playbackDuration, note, signal)) {
       const scale = Math.min(1, 480 / Math.max(video.videoWidth, video.videoHeight));
       const width = Math.max(1, Math.round(video.videoWidth * scale));
@@ -146,6 +154,7 @@ async function createDiscussionVideoPreview(file: Blob, duration: number, note: 
       }
     }
     const { width, height } = canvas;
+    trace.fail('VIDEO_PREVIEW_ENCODE_FAILED');
     let bounded: Blob | undefined;
     let format = 'image/webp';
     for (const [size, quality] of [[480, 0.82], [480, 0.68], [400, 0.66], [320, 0.55], [240, 0.45]]) {
@@ -182,8 +191,13 @@ async function createDiscussionVideoPreview(file: Blob, duration: number, note: 
   }
 }
 
-async function prepareVideoFile(file: File, signal: AbortSignal, onProgress: (value: number) => void) {
-  if (!file.size || file.size > 1024 * MiB) throw preparationError('Выберите видео размером до 1 ГБ.');
+async function prepareVideoFile(file: File, signal: AbortSignal, onProgress: (value: number) => void, trace: MediaPipelineTrace) {
+  trace.start('analysis', 'analysisMs');
+  trace.fail('VIDEO_SOURCE_READ_FAILED');
+  if (!file.size || file.size > 1024 * MiB) {
+    trace.expectedFailure = true;
+    throw preparationError('Выберите видео размером до 1 ГБ.');
+  }
   const media = await import('mediabunny');
   signal.throwIfAborted();
   const open = (source: Blob) => new media.Input({ source: new media.BlobSource(source),
@@ -199,22 +213,44 @@ async function prepareVideoFile(file: File, signal: AbortSignal, onProgress: (va
       video.computeFrameRateMetrics(), input.getPrimaryAudioTrack(), input.getMimeType(),
     ]);
     const duration = end - start;
+    Object.assign(trace.fields, {
+      sourceMimeType: mime.split(';', 1)[0], sourceWidth: metric(width), sourceHeight: metric(height),
+      sourceFps: metric(rate.bestGuessFrameRate), sourceDurationMs: metric(duration * 1000),
+      sourceVideoCodec: await video.getCodec().catch(() => undefined) ?? 'unknown',
+      sourceAudioCodec: audio ? await audio.getCodec().catch(() => undefined) ?? 'unknown' : 'none',
+    });
     signal.throwIfAborted();
-    if (!Number.isFinite(duration) || duration <= 0 || duration > 180) throw preparationError('Видео должно быть не длиннее 3 минут.');
+    if (!Number.isFinite(duration) || duration <= 0 || duration > 180) {
+      trace.expectedFailure = duration > 180;
+      throw preparationError('Видео должно быть не длиннее 3 минут.');
+    }
     if (!Number.isFinite(width) || !Number.isFinite(height) || width < 1 || height < 1 || width > 8192 || height > 8192 || width * height > 35_000_000) {
+      trace.fail('VIDEO_SOURCE_DIMENSIONS_INVALID');
       throw preparationError('Не удалось определить размер кадра видео.');
     }
     const type = mime.split(';', 1)[0];
-    if (!discussionVideoNeedsCompression(width, height, rate.bestGuessFrameRate, file.size, duration)) {
+    const needsCompression = discussionVideoNeedsCompression(width, height, rate.bestGuessFrameRate, file.size, duration);
+    trace.fields.compressionRequired = String(needsCompression);
+    if (!needsCompression) {
       const full = type === file.type ? file : new File([file], file.name, { type });
       validateDirectMedia(full);
+      Object.assign(trace.fields, { outputWidth: metric(width), outputHeight: metric(height),
+        outputFps: metric(rate.bestGuessFrameRate), mp4Attempt: 'not-needed', webmAttempt: 'not-needed' });
+      trace.finish();
       return { file: full, duration };
     }
-    if (!await video.canDecode()) throw preparationError('Кодек видео недоступен на этом устройстве. Выберите другой файл.');
+    trace.start('capability', 'capabilityMs');
+    trace.fail('VIDEO_SOURCE_DECODER_UNAVAILABLE');
+    if (!await video.canDecode()) {
+      trace.fail('VIDEO_SOURCE_DECODER_UNAVAILABLE');
+      throw preparationError('Кодек видео недоступен на этом устройстве. Выберите другой файл.');
+    }
     const { width: outputWidth, height: outputHeight } = discussionVideoDimensions(width, height);
     const audioBitrate = audio ? 80_000 : 0;
     const bitrateBudget = Math.min(18 * MiB, file.size * 0.8) * 8 / duration;
     const videoBitrate = Math.round(Math.max(150_000, Math.min(2_000_000, bitrateBudget - audioBitrate)));
+    Object.assign(trace.fields, { targetVideoBitrate: metric(videoBitrate), targetAudioBitrate: metric(audioBitrate),
+      mp4Attempt: 'not-attempted', webmAttempt: 'not-attempted' });
     const player = document.createElement('video');
     const profiles = [
       { format: new media.Mp4OutputFormat({ fastStart: 'in-memory' }), video: 'avc', audio: 'aac', extension: 'mp4', type: 'video/mp4',
@@ -224,10 +260,20 @@ async function prepareVideoFile(file: File, signal: AbortSignal, onProgress: (va
     ] as const;
     for (const profile of profiles) {
       signal.throwIfAborted();
-      if (!player.canPlayType(audio ? profile.playback : profile.type)) continue;
+      const attempt = profile.type === 'video/mp4' ? 'mp4Attempt' : 'webmAttempt';
+      const rejected = (code: MediaPipelineDiagnosticCode) => {
+        trace.fields[attempt] = code;
+        trace.fail(code);
+      };
+      trace.start('capability', 'capabilityMs');
+      if (!player.canPlayType(audio ? profile.playback : profile.type)) {
+        rejected('VIDEO_PROFILE_PLAYBACK_UNSUPPORTED');
+        continue;
+      }
       const target = new media.BufferTarget();
       const output = new media.Output({ format: profile.format, target });
       try {
+        trace.start('conversion-init', 'conversionInitMs');
         const conversion = await media.Conversion.init({ input, output, tracks: 'primary', showWarnings: false,
           video: { width: outputWidth, height: outputHeight, fit: 'contain',
             frameRate: Math.max(1, Math.min(30, Math.round(rate.bestGuessFrameRate) || 30)),
@@ -238,7 +284,13 @@ async function prepareVideoFile(file: File, signal: AbortSignal, onProgress: (va
         try {
           signal.throwIfAborted();
           if (!conversion.isValid || !conversion.utilizedTracks.includes(video)
-            || (audio && !conversion.utilizedTracks.includes(audio))) continue;
+            || (audio && !conversion.utilizedTracks.includes(audio))) {
+            const unavailable = conversion.discardedTracks.find(item => item.reason === 'no_encodable_target_codec');
+            rejected(unavailable?.track === video ? 'VIDEO_ENCODER_UNAVAILABLE'
+              : unavailable && unavailable.track === audio ? 'AUDIO_ENCODER_UNAVAILABLE' : 'VIDEO_CONVERSION_INVALID');
+            continue;
+          }
+          trace.start('conversion', 'conversionMs');
           conversion.onProgress = onProgress;
           await conversion.execute();
         } finally {
@@ -246,7 +298,11 @@ async function prepareVideoFile(file: File, signal: AbortSignal, onProgress: (va
           if (conversion.state === 'idle' || conversion.state === 'executing') await conversion.cancel();
         }
         signal.throwIfAborted();
-        if (!target.buffer || target.buffer.byteLength >= file.size * 0.9) continue;
+        trace.start('output-check', 'outputCheckMs');
+        if (!target.buffer?.byteLength) { rejected('VIDEO_OUTPUT_EMPTY'); continue; }
+        trace.fields.outputSizeBytes = metric(target.buffer.byteLength);
+        trace.fields.outputMimeType = profile.type;
+        if (target.buffer.byteLength >= file.size * 0.9) { rejected('VIDEO_COMPRESSION_INSUFFICIENT'); continue; }
         const name = file.name.replace(/\.[^.]+$/, '');
         const full = new File([target.buffer], `${name}.${profile.extension}`, { type: profile.type });
         validateDirectMedia(full);
@@ -256,13 +312,23 @@ async function prepareVideoFile(file: File, signal: AbortSignal, onProgress: (va
         try {
           const result = await verification.getPrimaryVideoTrack();
           if (!result || (await verification.getMimeType()).split(';', 1)[0] !== profile.type
-            || Boolean(await verification.getPrimaryAudioTrack()) !== Boolean(audio)) continue;
+            || Boolean(await verification.getPrimaryAudioTrack()) !== Boolean(audio)) {
+            rejected('VIDEO_OUTPUT_TRACKS_INVALID');
+            continue;
+          }
           const [w, h, resultDuration, rotation, flip, fps] = await Promise.all([
             result.getDisplayWidth(), result.getDisplayHeight(), verification.computeDuration(),
             result.getRotation(), result.getFlip(), result.computeFrameRateMetrics(),
           ]);
-          if (w !== outputWidth || h !== outputHeight || rotation || flip || fps.bestGuessFrameRate > 30.05 || !Number.isFinite(resultDuration)
-            || resultDuration <= 0 || resultDuration > 180 || Math.abs(resultDuration - duration) > 0.25) continue;
+          Object.assign(trace.fields, { outputWidth: metric(w), outputHeight: metric(h),
+            outputFps: metric(fps.bestGuessFrameRate), outputDurationMs: metric(resultDuration * 1000) });
+          if (w !== outputWidth || h !== outputHeight) { rejected('VIDEO_OUTPUT_DIMENSIONS_INVALID'); continue; }
+          if (rotation || flip) { rejected('VIDEO_OUTPUT_ORIENTATION_INVALID'); continue; }
+          if (fps.bestGuessFrameRate > 30.05) { rejected('VIDEO_OUTPUT_FPS_INVALID'); continue; }
+          if (!Number.isFinite(resultDuration) || resultDuration <= 0 || resultDuration > 180
+            || Math.abs(resultDuration - duration) > 0.25) { rejected('VIDEO_OUTPUT_DURATION_INVALID'); continue; }
+          trace.fields[attempt] = 'ok';
+          trace.finish();
           return { file: full, duration: resultDuration };
         } finally {
           signal.removeEventListener('abort', disposeVerification);
@@ -270,6 +336,7 @@ async function prepareVideoFile(file: File, signal: AbortSignal, onProgress: (va
         }
       } catch {
         signal.throwIfAborted();
+        rejected(trace.fields.pipelineStage === 'conversion-init' ? 'VIDEO_CONVERSION_INVALID' : 'VIDEO_CONVERSION_FAILED');
         // A second container/codec is the only fallback. The original requires compression.
       }
     }
@@ -282,8 +349,12 @@ async function prepareVideoFile(file: File, signal: AbortSignal, onProgress: (va
 
 export async function prepareDiscussionVideoPair(
   source: File, accountId: string, parentSignal: AbortSignal, onProgress: (value: number | null) => void,
-  note?: DiscussionMediaDraft,
+  note?: DiscussionMediaDraft, trace = new MediaPipelineTrace(),
 ): Promise<{ file: File; metadata: DiscussionMediaDraft; thumbnail: Blob }> {
+  const preparationStarted = performance.now();
+  Object.assign(trace.fields, { mediaKind: note ? 'video-note' : 'video',
+    sourceMimeType: source.type.split(';', 1)[0], sourceSizeBytes: metric(source.size),
+    ...(note ? { compressionRequired: 'false' } : {}) });
   const controller = new AbortController();
   const cancel = () => controller.abort();
   const timer = setTimeout(cancel, 180_000);
@@ -292,26 +363,38 @@ export async function prepareDiscussionVideoPair(
     parentSignal.throwIfAborted();
     const { file, duration } = note
       ? { file: source, duration: note.durationSeconds ?? 0 }
-      : await prepareVideoFile(source, controller.signal, onProgress);
+      : await prepareVideoFile(source, controller.signal, onProgress, trace);
+    Object.assign(trace.fields, { outputMimeType: file.type.split(';', 1)[0],
+      outputSizeBytes: metric(file.size), outputDurationMs: metric(duration * 1000) });
     onProgress(null);
-    const preview = await createDiscussionVideoPreview(file, duration, Boolean(note), controller.signal);
+    const preview = await createDiscussionVideoPreview(file, duration, Boolean(note), controller.signal, trace);
+    trace.finish();
+    trace.fail('VIDEO_ATTACHMENT_KEY_FAILED');
+    trace.fields.pipelineStage = 'metadata';
     const { thumbnail } = preview;
     const id = DISCUSSION_MEDIA_KEY_PATTERN.exec(createDirectMediaKey())?.[3];
     if (!id) throw preparationError('Не удалось создать ключ вложения.');
     const prefix = `mvp-media/${await discussionMediaSenderPrefix(accountId)}`;
     controller.signal.throwIfAborted();
+    const mimeType = validateDirectMedia(file);
+    delete trace.fields.failureReason;
     return { file, thumbnail, metadata: {
       id, storageKey: `${prefix}/full/${id}`, mediaType: note ? 'video-note' : 'video',
-      mimeType: validateDirectMedia(file), sizeBytes: file.size, durationSeconds: preview.duration, fileName: file.name,
+      mimeType, sizeBytes: file.size, durationSeconds: preview.duration, fileName: file.name,
       uploadState: 'uploading',
       preview: { storageKey: `${prefix}/preview/${id}`, mimeType: thumbnail.type, sizeBytes: thumbnail.size },
     } };
   } catch (error) {
     parentSignal.throwIfAborted();
-    if (controller.signal.aborted) throw preparationError('Подготовка видео заняла слишком много времени. Выберите другой файл.');
+    if (controller.signal.aborted) {
+      trace.fail('VIDEO_PREPARATION_TIMEOUT');
+      throw preparationError('Подготовка видео заняла слишком много времени. Выберите другой файл.');
+    }
     if (error instanceof Error && error.message.endsWith(`(Код: ${APP_ERROR_CODES.MEDIA_VIDEO_PREPARATION_FAILED})`)) throw error;
     throw preparationError('Не удалось подготовить видео. Проверьте формат файла и свободное место и попробуйте снова.');
   } finally {
+    trace.finish();
+    trace.fields.preparationMs = metric(performance.now() - preparationStarted);
     clearTimeout(timer);
     parentSignal.removeEventListener('abort', cancel);
   }

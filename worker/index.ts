@@ -33,7 +33,7 @@ export { ScheduleReservationCoordinator } from './lib/schedule-reservation-coord
 import { CloudMembershipError, provisionInviteMembership, requireCloudMembershipConfiguration } from './lib/dexie-cloud-membership';
 import { currentTelegramAvatarSource, syncOwnContactProfile } from './lib/cloud-contact-profiles';
 import { sendWorkoutReminders } from './lib/workout-reminders';
-import { handleVideoRecordingDiagnostic } from './lib/video-recording-diagnostic';
+import { handleBrowserVideoRecordingDiagnostic, handleVideoRecordingDiagnostic } from './lib/video-recording-diagnostic';
 import { handleDiscussionR2MediaRoute } from './lib/discussion-media-r2';
 import { parseNotificationStartParam } from '../shared/telegram-notification-link';
 import { dismissTelegramNotification } from './lib/coach-telegram';
@@ -371,6 +371,10 @@ async function handleApi(request: Request, env: Env, ctx?: ExecutionContext): Pr
   }
   if (url.pathname.startsWith('/api/discussion-media/')) {
     return handleDiscussionR2MediaRoute(request, env);
+  }
+
+  if (url.pathname === '/api/diagnostics/browser-video-recording') {
+    return handleBrowserVideoRecordingDiagnostic(request, env);
   }
 
   if (url.pathname === '/api/diagnostics/video-recording') {

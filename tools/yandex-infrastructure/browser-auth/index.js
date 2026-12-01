@@ -788,6 +788,45 @@ async function discussionMedia(event, config, host) {
   if (process.env.MEZFIT_BROWSER_MEDIA_ENABLED !== 'true') {
     return tokenError(503, 'MEDIA_UNAVAILABLE', 'Browser media is not configured');
   }
+  const diagnosticInput = popupPayload(event, 8192);
+  if (diagnosticInput?.operation === 'diagnostic') {
+    // Separate audience: a diagnostic proof cannot authorize a storage operation.
+    if (Object.keys(diagnosticInput).some(key => !['operation', 'report', 'expectedSubject'].includes(key))
+      || !isRecord(diagnosticInput.report)
+      || (diagnosticInput.expectedSubject !== undefined && typeof diagnosticInput.expectedSubject !== 'string')) {
+      return tokenError(400, 'INVALID_DIAGNOSTIC', 'Invalid diagnostic');
+    }
+    const profile = password ?? await verifiedProfileForSession(identity, config);
+    if (!profile || identity.exp <= epoch()) return tokenError(401, 'UNAUTHORIZED', 'Browser authentication required');
+    const actorId = 'tg:' + (password || accountMappingEnabled() ? profile.userId : identity.telegramUserId);
+    if (diagnosticInput.expectedSubject !== undefined && diagnosticInput.expectedSubject !== actorId) {
+      return tokenError(401, 'UNAUTHORIZED', 'Browser account changed');
+    }
+    const privateKey = process.env.MEZFIT_MEDIA_DELEGATION_PRIVATE_KEY;
+    if (!privateKey || !/^[A-Za-z0-9_-]{100,512}$/.test(privateKey)) {
+      return tokenError(503, 'MEDIA_UNAVAILABLE', 'Diagnostics not configured');
+    }
+    try {
+      const response = await fetch(R2_MEDIA_ORIGIN + '/api/diagnostics/browser-video-recording', {
+        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(12_000),
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ delegation: signMediaDelegation(privateKey, {
+          version: 1, audience: 'mezfit-media-diagnostic', operation: 'diagnostic',
+          actorId, issuedAt: epoch(), ...(password ? { login: password.login } : {}),
+          report: diagnosticInput.report,
+        }) }),
+      });
+      if (!response.ok) {
+        await response.body?.cancel().catch(() => {});
+        return tokenError(502, 'DIAGNOSTIC_UNAVAILABLE', 'Diagnostic rejected');
+      }
+      const acknowledgement = await response.json().catch(() => null);
+      return isRecord(acknowledgement) && acknowledgement.ok === true
+        ? json(200, { ok: true }) : tokenError(502, 'DIAGNOSTIC_UNAVAILABLE', 'Invalid diagnostic acknowledgement');
+    } catch {
+      return tokenError(503, 'DIAGNOSTIC_UNAVAILABLE', 'Diagnostic unavailable');
+    }
+  }
   const input = popupPayload(event, 4096);
   if (!isRecord(input) || !['yandex-sign', 'r2-sign', 'r2-verify', 'r2-read'].includes(input.operation)
     || typeof input.storageKey !== 'string'
