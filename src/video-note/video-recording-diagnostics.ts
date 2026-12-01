@@ -8,11 +8,55 @@ import {
 type TechnicalNavigator = Navigator & {
   deviceMemory?: number;
   connection?: { type?: string; effectiveType?: string; downlink?: number; rtt?: number };
-  userAgentData?: { platform?: string; brands?: Array<{ brand: string; version: string }> };
+  userAgentData?: { platform?: string; brands?: Array<{ brand: string; version: string }>;
+    getHighEntropyValues?: (hints: string[]) => Promise<{ model?: string; platformVersion?: string;
+      fullVersionList?: Array<{ brand: string; version: string }> }> };
 };
 
 const lastReported = new Map<string, number>();
 const MIN_REPEAT_MS = 5 * 60_000;
+
+function environmentFields(device: TechnicalNavigator): VideoRecordingDiagnostic['device'] {
+  const ua = device.userAgent;
+  const ios = ua.match(/(?:CPU (?:iPhone )?OS|iPhone OS) ([\d_]+)/);
+  const android = ua.match(/Android ([\d.]+)/);
+  const mac = ua.match(/Mac OS X ([\d_]+)/);
+  const windows = ua.match(/Windows NT ([\d.]+)/);
+  const browser = ua.match(/(YaBrowser|CriOS|FxiOS|EdgiOS|EdgA?|OPR|SamsungBrowser|Chrome|Firefox|Version)\/([\d.]+)/);
+  const browserName = browser?.[1] === 'Version' && /Safari\//.test(ua) ? 'Safari' : browser?.[1];
+  return {
+    browserPlatform: ios ? 'iOS' : android ? 'Android' : mac ? 'macOS' : windows ? 'Windows' : device.userAgentData?.platform,
+    osVersion: (ios?.[1] ?? android?.[1] ?? mac?.[1] ?? windows?.[1])?.replace(/_/g, '.'),
+    browserVersion: browserName && browser ? browserName + ' ' + browser[2] : undefined,
+    deviceModel: /iPhone/.test(ua) ? 'iPhone (точная модель недоступна)' : /iPad/.test(ua) ? 'iPad (точная модель недоступна)' : undefined,
+  };
+}
+
+async function enrichEnvironment(report: VideoRecordingDiagnostic) {
+  const device = navigator as TechnicalNavigator;
+  const hints = async () => {
+    try {
+      const result = await device.userAgentData?.getHighEntropyValues?.(['model', 'platformVersion', 'fullVersionList']);
+      if (result?.model) report.device.deviceModel = result.model.slice(0, 80);
+      if (result?.platformVersion) report.device.osVersion = result.platformVersion.slice(0, 40);
+      if (result?.fullVersionList) report.device.browserBrands = result.fullVersionList.map(item => item.brand + ' ' + item.version).join(', ').slice(0, 160);
+    } catch { /* Optional, unavailable on some devices. */ }
+  };
+  const estimate = async () => {
+    try {
+      const value = await device.storage?.estimate?.();
+      if (value) {
+        report.device.storageEstimate = 'available';
+        if (typeof value.quota === 'number' && Number.isFinite(value.quota)) report.device.storageQuotaBytes = String(Math.round(value.quota));
+        if (typeof value.usage === 'number' && Number.isFinite(value.usage)) report.device.storageUsageBytes = String(Math.round(value.usage));
+      }
+    } catch { /* A denied estimate is not a storage failure. */ }
+  };
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([Promise.all([hints(), estimate()]), new Promise<void>(resolve => { timer = setTimeout(resolve, 750); })]);
+  } finally { clearTimeout(timer); }
+}
 
 function mimeSupport(): VideoRecordingDiagnostic['mimeSupport'] {
   const result: VideoRecordingDiagnostic['mimeSupport'] = {};
@@ -61,6 +105,12 @@ export function collectVideoRecordingDiagnostic(
     getUserMedia: String(typeof device.mediaDevices?.getUserMedia === 'function'),
     mediaDevices: String(Boolean(device.mediaDevices)),
     videoEncoder: String(typeof VideoEncoder !== 'undefined'),
+    videoDecoder: String(typeof VideoDecoder !== 'undefined'),
+    audioEncoder: String('AudioEncoder' in globalThis),
+    audioDecoder: String('AudioDecoder' in globalThis),
+    indexedDB: String(typeof indexedDB !== 'undefined'),
+    storageEstimate: typeof device.storage?.estimate === 'function' ? 'available' : 'unavailable',
+    ...environmentFields(device),
     mediaCapabilities: String(Boolean(device.mediaCapabilities)),
     supportedConstraints: constraints ? Object.entries(constraints).filter(([, value]) => value).map(([key]) => key).join(', ') : undefined,
     ...extra,
@@ -75,15 +125,18 @@ export function reportVideoRecordingFailure(
   extra: VideoRecordingDiagnostic['device'] = {},
 ): void {
   try {
-    const initData = getTelegramWebApp()?.initData;
-    if (!initData) return;
-    const key = profile + ':' + errorCode;
+    const initData = getTelegramWebApp()?.initData ?? '';
+    const key = profile + ':' + errorCode + ':' + (extra.failureReason ?? '');
     const now = Date.now();
     const previous = lastReported.get(key);
     if (previous !== undefined && now - previous < MIN_REPEAT_MS) return;
     lastReported.set(key, now);
     const report = collectVideoRecordingDiagnostic(errorCode, profile, extra);
-    void sendVideoRecordingDiagnostic(initData, report).catch(() => {
+    // Keep the existing synchronous dispatch for legacy Telegram reports.
+    // Browser requests enrich the report before dispatch, independently of media UI.
+    const delivery = initData ? sendVideoRecordingDiagnostic(initData, report)
+      : enrichEnvironment(report).then(() => sendVideoRecordingDiagnostic('', report));
+    void delivery.catch(() => {
       // Telemetry is best-effort; recording and UI errors must remain independent.
     });
   } catch {
