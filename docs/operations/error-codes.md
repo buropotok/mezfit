@@ -42,9 +42,12 @@ identifiers or runtime values. Constants and formatter: `shared/app-error-codes.
   is displayed with a code but is **not** sent as an incident.
 - Runtime media errors and unexpected transport/storage failures are sent using
   the existing signed `/api/diagnostics/video-recording` route. This route now
-  also accepts the allowlisted `media` and `voice` profiles.
+  also accepts the allowlisted `media` and `voice` profiles. Browser sessions use
+  a separate signed diagnostic operation through Browser Auth.
 - Never report text, filenames, message IDs, access tokens, URLs, Telegram IDs,
   source media, stack traces or unfiltered exceptions. Server validates allowlists.
+  The only account-identifying field in the private browser report is the password
+  login extracted by Browser Auth from the verified session, never client input.
 - A diagnostic rejection must not stop the user's operation.
 - Existing backend machine-readable errors remain unchanged. They should be
   mapped explicitly at a UI boundary rather than appended to raw backend text.
@@ -62,3 +65,16 @@ emit notifications for ordinary offline/expected local-first conditions.
 Before migrating those modules, inventory each user-visible failure by owner,
 keep existing recovery paths and add explicit structured identifiers to the
 allowlisted telemetry protocol. Do not log unrelated expected sync transitions.
+
+## Media pipeline diagnostic subcodes
+
+The existing numeric code 10 maps to MEDIA_SEND_LOCAL_SAVE as before. Detailed
+failure reasons are recorded separately from user-visible support codes, not
+substituted into the existing error UI. The registry is
+`MEDIA_PIPELINE_DIAGNOSTIC_CODES` in shared/video-recording-diagnostic.ts.
+It covers source reading/decoding, MP4 and WebM profile selection, encoder
+availability, conversion and result validation (size, tracks, dimensions,
+duration, FPS, orientation), preview, timeout, remux, cache account/metadata/MIME/
+size/replica mismatches, and IndexedDB exception classes. Success samples use
+MEDIA_PIPELINE_PREPARED and MEDIA_PIPELINE_COMPLETED. See the [diagnostic delivery
+contract](video-recording-telegram-diagnostics.md) for measurements and rollout.
