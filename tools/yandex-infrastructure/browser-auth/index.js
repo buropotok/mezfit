@@ -791,12 +791,17 @@ async function discussionMedia(event, config, host) {
   const diagnosticInput = popupPayload(event, 8192);
   if (diagnosticInput?.operation === 'diagnostic') {
     // Separate audience: a diagnostic proof cannot authorize a storage operation.
-    if (Object.keys(diagnosticInput).length !== 2 || !isRecord(diagnosticInput.report)) {
+    if (Object.keys(diagnosticInput).some(key => !['operation', 'report', 'expectedSubject'].includes(key))
+      || !isRecord(diagnosticInput.report)
+      || (diagnosticInput.expectedSubject !== undefined && typeof diagnosticInput.expectedSubject !== 'string')) {
       return tokenError(400, 'INVALID_DIAGNOSTIC', 'Invalid diagnostic');
     }
     const profile = password ?? await verifiedProfileForSession(identity, config);
     if (!profile || identity.exp <= epoch()) return tokenError(401, 'UNAUTHORIZED', 'Browser authentication required');
     const actorId = 'tg:' + (password || accountMappingEnabled() ? profile.userId : identity.telegramUserId);
+    if (diagnosticInput.expectedSubject !== undefined && diagnosticInput.expectedSubject !== actorId) {
+      return tokenError(401, 'UNAUTHORIZED', 'Browser account changed');
+    }
     const privateKey = process.env.MEZFIT_MEDIA_DELEGATION_PRIVATE_KEY;
     if (!privateKey || !/^[A-Za-z0-9_-]{100,512}$/.test(privateKey)) {
       return tokenError(503, 'MEDIA_UNAVAILABLE', 'Diagnostics not configured');
