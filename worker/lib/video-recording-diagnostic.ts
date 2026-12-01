@@ -1,7 +1,7 @@
 import { validateTelegramInitData } from './telegram';
 import { verifyMediaDiagnosticDelegation } from './discussion-media-delegation';
 import {
-  MEDIA_PIPELINE_DIAGNOSTIC_CODES, VIDEO_RECORDING_DEVICE_FIELDS, VIDEO_RECORDING_ERROR_CODES,
+  isVideoHardwareAccelerationMode, MEDIA_PIPELINE_DIAGNOSTIC_CODES, VIDEO_RECORDING_DEVICE_FIELDS, VIDEO_RECORDING_ERROR_CODES,
   VIDEO_RECORDING_MIME_TYPES, type VideoRecordingDiagnostic,
 } from '../../shared/video-recording-diagnostic';
 
@@ -57,15 +57,20 @@ function parseDiagnostic(raw: unknown): VideoRecordingDiagnostic | null {
   const device: VideoRecordingDiagnostic['device'] = {};
   for (const field of VIDEO_RECORDING_DEVICE_FIELDS) {
     const value = raw.device[field];
+    if (field === 'hardwareAccelerationMode') {
+      if (isVideoHardwareAccelerationMode(value)) device[field] = value;
+      continue;
+    }
     if (typeof value !== 'string') continue;
     if (field === 'failureReason' || field === 'mp4Attempt' || field === 'webmAttempt') {
       if (!MEDIA_PIPELINE_DIAGNOSTIC_CODES.some(code => code === value) && !['ok', 'not-needed', 'not-attempted'].includes(value)) continue;
     } else if (/^(?:source|output|target|storage)(?:SizeBytes|Width|Height|Fps|DurationMs|VideoBitrate|AudioBitrate|QuotaBytes|UsageBytes)$/.test(field)
-      || /^(?:analysis|capability|conversionInit|conversion|outputCheck|preview|preparation|remux|localSave|draft|upload|publish|send)Ms$/.test(field)) {
+      || /^(?:analysis|capability|conversionInit|conversion|(?:mp4|webm)Conversion(?:Init)?|outputCheck|preview|preparation|remux|localSave|draft|upload|publish|send)Ms$/.test(field)) {
       if (!/^\d{1,15}(?:\.\d{1,3})?$/.test(value)) continue;
     } else if (['sourceMimeType', 'outputMimeType'].includes(field)) {
       if (!/^(?:video|audio|image)\/[a-z0-9.+-]{1,48}$/i.test(value)) continue;
-    } else if (['sourceVideoCodec', 'sourceAudioCodec', 'pipelineStage', 'mediaKind', 'compressionRequired',
+    } else if (['sourceVideoCodec', 'sourceAudioCodec', 'outputVideoCodec', 'outputAudioCodec',
+      'pipelineStage', 'mediaKind', 'compressionRequired',
       'videoDecoder', 'audioEncoder', 'audioDecoder', 'indexedDB', 'storageEstimate'].includes(field)) {
       if (!/^[a-zA-Z0-9_.-]{1,40}$/.test(value)) continue;
     }
@@ -168,7 +173,8 @@ async function deliverDiagnostic(
   fetchImpl: typeof fetch, browser?: { login?: string },
 ): Promise<Response> {
   const now = Date.now();
-  const eventKey = actor + ':' + diagnostic.profile + ':' + diagnostic.errorCode + ':' + (diagnostic.device.failureReason ?? '');
+  const eventKey = actor + ':' + diagnostic.profile + ':' + diagnostic.errorCode + ':'
+    + (diagnostic.device.failureReason ?? '') + ':' + (diagnostic.device.hardwareAccelerationMode ?? '');
   const previous = lastReportByActorAndEvent.get(eventKey);
   if (previous !== undefined && now - previous < MIN_INTERVAL_MS) {
     return Response.json({ ok: true }, { headers: { 'Cache-Control': 'no-store' } });

@@ -45,3 +45,21 @@ it('sends only to the authenticated API client and never exposes recipient or pe
   expect(diagnostic.device.errorName).toBe('NotAllowedError');
   expect(JSON.stringify(diagnostic)).not.toContain('208192415');
 });
+
+it('delivers both benchmark modes and suppresses repeated reports for the same mode', () => {
+  const report = (hardwareAccelerationMode: 'no-preference' | 'prefer-hardware') => {
+    reportVideoRecordingFailure('MEDIA_PIPELINE_PREPARED', 'media', {
+      hardwareAccelerationMode, mp4ConversionMs: '123.456',
+    });
+  };
+  report('no-preference');
+  report('prefer-hardware');
+  report('no-preference');
+  report('prefer-hardware');
+
+  const diagnostics = vi.mocked(sendVideoRecordingDiagnostic).mock.calls.map(([, diagnostic]) => diagnostic.device);
+  expect(diagnostics).toMatchObject([
+    { hardwareAccelerationMode: 'no-preference', mp4ConversionMs: '123.456' },
+    { hardwareAccelerationMode: 'prefer-hardware', mp4ConversionMs: '123.456' },
+  ]);
+});

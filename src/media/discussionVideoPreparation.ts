@@ -4,6 +4,7 @@ import { DISCUSSION_MEDIA_KEY_PATTERN, DISCUSSION_PHOTO_PREVIEW_MAX_BYTES,
 import type { DiscussionMediaDraft } from '../data/cloud/discussion-media';
 import { createDirectMediaKey, validateDirectMedia } from './directMediaUpload';
 import { MediaPipelineTrace, metric } from './mediaPipelineDiagnostic';
+import { getVideoHardwareAccelerationPreference } from './videoHardwareAccelerationPreference';
 import type { MediaPipelineDiagnosticCode } from '../../shared/video-recording-diagnostic';
 
 const MiB = 1024 * 1024;
@@ -192,6 +193,8 @@ async function createDiscussionVideoPreview(file: Blob, duration: number, note: 
 }
 
 async function prepareVideoFile(file: File, signal: AbortSignal, onProgress: (value: number) => void, trace: MediaPipelineTrace) {
+  const hardwareAcceleration = getVideoHardwareAccelerationPreference();
+  trace.fields.hardwareAccelerationMode = hardwareAcceleration;
   trace.start('analysis', 'analysisMs');
   trace.fail('VIDEO_SOURCE_READ_FAILED');
   if (!file.size || file.size > 1024 * MiB) {
@@ -235,10 +238,13 @@ async function prepareVideoFile(file: File, signal: AbortSignal, onProgress: (va
       const full = type === file.type ? file : new File([file], file.name, { type });
       validateDirectMedia(full);
       Object.assign(trace.fields, { outputWidth: metric(width), outputHeight: metric(height),
+        outputVideoCodec: trace.fields.sourceVideoCodec, outputAudioCodec: trace.fields.sourceAudioCodec,
         outputFps: metric(rate.bestGuessFrameRate), mp4Attempt: 'not-needed', webmAttempt: 'not-needed' });
       trace.finish();
       return { file: full, duration };
     }
+    trace.fields.mp4Attempt = 'not-attempted';
+    trace.fields.webmAttempt = 'not-attempted';
     trace.start('capability', 'capabilityMs');
     trace.fail('VIDEO_SOURCE_DECODER_UNAVAILABLE');
     if (!await video.canDecode()) {
@@ -249,8 +255,7 @@ async function prepareVideoFile(file: File, signal: AbortSignal, onProgress: (va
     const audioBitrate = audio ? 80_000 : 0;
     const bitrateBudget = Math.min(18 * MiB, file.size * 0.8) * 8 / duration;
     const videoBitrate = Math.round(Math.max(150_000, Math.min(2_000_000, bitrateBudget - audioBitrate)));
-    Object.assign(trace.fields, { targetVideoBitrate: metric(videoBitrate), targetAudioBitrate: metric(audioBitrate),
-      mp4Attempt: 'not-attempted', webmAttempt: 'not-attempted' });
+    Object.assign(trace.fields, { targetVideoBitrate: metric(videoBitrate), targetAudioBitrate: metric(audioBitrate) });
     const player = document.createElement('video');
     const profiles = [
       { format: new media.Mp4OutputFormat({ fastStart: 'in-memory' }), video: 'avc', audio: 'aac', extension: 'mp4', type: 'video/mp4',
@@ -260,7 +265,7 @@ async function prepareVideoFile(file: File, signal: AbortSignal, onProgress: (va
     ] as const;
     for (const profile of profiles) {
       signal.throwIfAborted();
-      const attempt = profile.type === 'video/mp4' ? 'mp4Attempt' : 'webmAttempt';
+      const attempt = `${profile.extension}Attempt` as const;
       const rejected = (code: MediaPipelineDiagnosticCode) => {
         trace.fields[attempt] = code;
         trace.fail(code);
@@ -273,12 +278,14 @@ async function prepareVideoFile(file: File, signal: AbortSignal, onProgress: (va
       const target = new media.BufferTarget();
       const output = new media.Output({ format: profile.format, target });
       try {
-        trace.start('conversion-init', 'conversionInitMs');
+        trace.start('conversion-init', 'conversionInitMs', `${profile.extension}ConversionInitMs`);
         const conversion = await media.Conversion.init({ input, output, tracks: 'primary', showWarnings: false,
           video: { width: outputWidth, height: outputHeight, fit: 'contain',
             frameRate: Math.max(1, Math.min(30, Math.round(rate.bestGuessFrameRate) || 30)),
-            allowTransformationMetadata: false, forceTranscode: true, codec: profile.video, bitrate: videoBitrate },
+            allowTransformationMetadata: false, forceTranscode: true, codec: profile.video, bitrate: videoBitrate,
+            hardwareAcceleration },
           audio: { codec: profile.audio, bitrate: 80_000 } });
+        trace.finish();
         const cancel = () => { void conversion.cancel().catch(() => undefined); };
         signal.addEventListener('abort', cancel, { once: true });
         try {
@@ -290,10 +297,11 @@ async function prepareVideoFile(file: File, signal: AbortSignal, onProgress: (va
               : unavailable && unavailable.track === audio ? 'AUDIO_ENCODER_UNAVAILABLE' : 'VIDEO_CONVERSION_INVALID');
             continue;
           }
-          trace.start('conversion', 'conversionMs');
+          trace.start('conversion', 'conversionMs', `${profile.extension}ConversionMs`);
           conversion.onProgress = onProgress;
           await conversion.execute();
         } finally {
+          trace.finish();
           signal.removeEventListener('abort', cancel);
           if (conversion.state === 'idle' || conversion.state === 'executing') await conversion.cancel();
         }
@@ -328,6 +336,8 @@ async function prepareVideoFile(file: File, signal: AbortSignal, onProgress: (va
           if (!Number.isFinite(resultDuration) || resultDuration <= 0 || resultDuration > 180
             || Math.abs(resultDuration - duration) > 0.25) { rejected('VIDEO_OUTPUT_DURATION_INVALID'); continue; }
           trace.fields[attempt] = 'ok';
+          trace.fields.outputVideoCodec = profile.video;
+          trace.fields.outputAudioCodec = audio ? profile.audio : 'none';
           trace.finish();
           return { file: full, duration: resultDuration };
         } finally {
@@ -335,6 +345,7 @@ async function prepareVideoFile(file: File, signal: AbortSignal, onProgress: (va
           disposeVerification();
         }
       } catch {
+        trace.finish();
         signal.throwIfAborted();
         rejected(trace.fields.pipelineStage === 'conversion-init' ? 'VIDEO_CONVERSION_INVALID' : 'VIDEO_CONVERSION_FAILED');
         // A second container/codec is the only fallback. The original requires compression.

@@ -59,4 +59,33 @@ describe('browser media diagnostics', () => {
     expect(await verifyDiscussionMediaDelegation(proof, f.env.MEZFIT_MEDIA_DELEGATION_PUBLIC_KEY, 'r2-sign')).toBeNull();
     expect(f.send).not.toHaveBeenCalled();
   });
+
+  it('delivers distinct benchmark modes and filters invalid fields before formatting and throttling', async () => {
+    const f = await fixture();
+    const report = (hardwareAccelerationMode?: string) => f.proof({
+      report: { errorCode: 'MEDIA_PIPELINE_PREPARED', profile: 'media', mimeSupport: {}, device: {
+        hardwareAccelerationMode, mp4ConversionInitMs: '6.5', mp4ConversionMs: '1200',
+        webmConversionInitMs: 'private-error', webmConversionMs: '-5',
+        outputVideoCodec: 'avc', outputAudioCodec: 'aac', fileName: 'private.mov',
+      } },
+    });
+
+    for (const mode of ['no-preference', 'prefer-hardware', 'no-preference', 'prefer-hardware',
+      'invalid-mode', undefined, 'prefer-software']) {
+      expect((await f.call(await report(mode))).status).toBe(200);
+    }
+
+    expect(f.send).toHaveBeenCalledTimes(3);
+    const messages = f.send.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).text);
+    expect(messages[0]).toContain('hardwareAccelerationMode: no-preference');
+    expect(messages[1]).toContain('hardwareAccelerationMode: prefer-hardware');
+    expect(messages[2]).not.toContain('hardwareAccelerationMode');
+    for (const message of messages) {
+      expect(message).toContain('test_client');
+      expect(message).toContain('mp4ConversionInitMs: 6.5');
+      expect(message).toContain('mp4ConversionMs: 1200');
+      expect(message).toContain('outputVideoCodec: avc');
+      expect(message).not.toMatch(/webmConversion|private-error|private\.mov|invalid-mode|prefer-software/);
+    }
+  });
 });
