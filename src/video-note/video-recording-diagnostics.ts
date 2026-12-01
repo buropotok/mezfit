@@ -22,7 +22,8 @@ function environmentFields(device: TechnicalNavigator): VideoRecordingDiagnostic
   const android = ua.match(/Android ([\d.]+)/);
   const mac = ua.match(/Mac OS X ([\d_]+)/);
   const windows = ua.match(/Windows NT ([\d.]+)/);
-  const browser = ua.match(/(YaBrowser|CriOS|FxiOS|EdgiOS|EdgA?|OPR|SamsungBrowser|Chrome|Firefox|Version)\/([\d.]+)/);
+  const browser = ua.match(/(YaBrowser|CriOS|FxiOS|EdgiOS|EdgA?|OPR|SamsungBrowser)\/([\d.]+)/)
+    ?? ua.match(/(Chrome|Firefox|Version)\/([\d.]+)/);
   const browserName = browser?.[1] === 'Version' && /Safari\//.test(ua) ? 'Safari' : browser?.[1];
   return {
     browserPlatform: ios ? 'iOS' : android ? 'Android' : mac ? 'macOS' : windows ? 'Windows' : device.userAgentData?.platform,
@@ -123,19 +124,21 @@ export function reportVideoRecordingFailure(
   errorCode: VideoRecordingErrorCode,
   profile: VideoRecordingProfile,
   extra: VideoRecordingDiagnostic['device'] = {},
+  expectedSubject?: string,
 ): void {
   try {
     const initData = getTelegramWebApp()?.initData ?? '';
-    const key = profile + ':' + errorCode + ':' + (extra.failureReason ?? '');
+    const key = (expectedSubject ?? '') + ':' + profile + ':' + errorCode + ':' + (extra.failureReason ?? '');
     const now = Date.now();
     const previous = lastReported.get(key);
     if (previous !== undefined && now - previous < MIN_REPEAT_MS) return;
+    if (lastReported.size > 512) lastReported.clear();
     lastReported.set(key, now);
     const report = collectVideoRecordingDiagnostic(errorCode, profile, extra);
     // Keep the existing synchronous dispatch for legacy Telegram reports.
     // Browser requests enrich the report before dispatch, independently of media UI.
     const delivery = initData ? sendVideoRecordingDiagnostic(initData, report)
-      : enrichEnvironment(report).then(() => sendVideoRecordingDiagnostic('', report));
+      : enrichEnvironment(report).then(() => sendVideoRecordingDiagnostic('', report, expectedSubject));
     void delivery.catch(() => {
       // Telemetry is best-effort; recording and UI errors must remain independent.
     });
