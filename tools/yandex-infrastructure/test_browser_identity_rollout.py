@@ -100,8 +100,21 @@ class BrowserIdentityRolloutTests(unittest.TestCase):
             active = deploy.select_tagged_version(self.versions, tag)
             self.assertEqual(active["secrets"], self.versions[n]["secrets"])
             self.assertEqual(active["environment"]["MEZFIT_BROWSER_YDB_IDENTITY_ENABLED"], "true")
+            self.assertEqual(active["environment"]["MEZFIT_BROWSER_PASSWORD_ONLY"], "true")
         self.activate()
         self.assertEqual(len(self.writes), 4)
+
+    def test_password_only_policy_also_reaches_media_and_login_url_tags(self):
+        for index, tag in enumerate((deploy.DISCUSSION_MEDIA_TAG, deploy.LOGIN_URL_TAG)):
+            version = {**self.versions[0], "id": f"optional{index}", "tags": [tag]}
+            self.versions.append(version)
+        self.spec["paths"][deploy.DISCUSSION_MEDIA_PATH] = deploy.browser_discussion_media_route("browserfn", "deployer")
+        self.spec["paths"][deploy.LOGIN_URL_PATH] = deploy.browser_login_url_route("browserfn", "deployer")
+        self.spec["paths"][deploy.LOGIN_URL_PATH]["get"]["description"] = "Gateway metadata"
+        self.activate()
+        for tag in (deploy.BROWSER_AUTH_TAG, deploy.DEXIE_TOKEN_TAG, deploy.DISCUSSION_MEDIA_TAG, deploy.LOGIN_URL_TAG):
+            active = deploy.select_tagged_version(self.versions, tag)
+            self.assertEqual(active["environment"]["MEZFIT_BROWSER_PASSWORD_ONLY"], "true")
 
     def test_cleans_old_deployment_tags_without_changing_rollback_versions_or_working_tags(self):
         old_tag = "identity-0-" + "a" * 20

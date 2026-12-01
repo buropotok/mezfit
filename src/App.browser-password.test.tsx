@@ -12,7 +12,6 @@ vi.mock('./api', async importOriginal => ({
   getBrowserSession: vi.fn(),
   getMe: vi.fn(),
   logoutBrowserSession: vi.fn(),
-  prepareBrowserLogin: vi.fn().mockResolvedValue(null),
 }));
 
 function Pass({ children }: { children: ReactNode }) { return <>{children}</>; }
@@ -69,7 +68,9 @@ it.each<{ role: Role; screenName: string; userId: string }>([
 
   fireEvent.click(screen.getByRole('button', { name: 'Настройки' }));
   fireEvent.click(screen.getByRole('button', { name: 'Выйти из аккаунта' }));
-  expect(await screen.findByRole('button', { name: 'Войти по логину и паролю' })).toBeTruthy();
+  expect(await screen.findByRole('button', { name: 'Войти' })).toBeTruthy();
+  expect(screen.getByLabelText('Логин')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: /Telegram/ })).toBeNull();
   expect(logoutBrowserSession).toHaveBeenCalledOnce();
   expect(screen.queryByTestId('account-db')).toBeNull();
   expect(closed).toHaveBeenCalledWith(userId);

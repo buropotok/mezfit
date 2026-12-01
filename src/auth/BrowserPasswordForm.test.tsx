@@ -23,7 +23,7 @@ it('registers one selected role and waits for a confirmed login before opening t
     .mockResolvedValueOnce({
       userId: '4503599627370496', name: 'example', login: 'example', role: 'coach', telegramUserId: null,
     });
-  render(<BrowserPasswordForm initialMode="register" onSignedIn={onSignedIn} onBack={vi.fn()} />);
+  render(<BrowserPasswordForm initialMode="register" onSignedIn={onSignedIn} />);
   fireEvent.change(screen.getByLabelText('Логин'), { target: { value: 'example' } });
   fireEvent.change(screen.getByLabelText('Пароль'), { target: { value: 'fixture-password' } });
   fireEvent.click(screen.getByRole('radio', { name: 'Тренер' }));

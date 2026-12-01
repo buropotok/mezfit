@@ -82,6 +82,16 @@ class LoginUrlDeployment(unittest.TestCase):
         self.assertEqual(cloud.spec["paths"].pop(LOGIN_URL_PATH), browser_login_url_fallback())
         self.assertEqual(normalize_gateway_readback(cloud.spec, cloud.gateway["domain"]), original)
 
+    def test_password_only_serving_version_prevents_login_url_reactivation(self):
+        for version_index in (0, 1):
+            with self.subTest(version_index=version_index):
+                cloud = LoginUrlCloud()
+                cloud.versions[version_index].setdefault("environment", {})["MEZFIT_BROWSER_PASSWORD_ONLY"] = "true"
+                for mode, confirm in (("preview", ""), ("apply", LOGIN_URL)):
+                    with self.assertRaisesRegex(WebHostingError, "Telegram browser login is retired"):
+                        cloud.execute(mode, "login-url", confirm)
+                self.assertEqual(cloud.writes, [])
+
     def test_logging_or_gateway_drift_stops_before_mutations(self):
         cloud = self.cloud
         cloud.gateway["logOptions"] = {"disabled": False}

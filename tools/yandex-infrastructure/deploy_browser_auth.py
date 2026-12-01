@@ -1347,6 +1347,11 @@ def deploy_login_url(mode, action, folder, gateway, function_id, deploy_sa, runt
 
     initial_versions = function_version_list(api, function_id)
     existing_dexie = select_tagged_version(initial_versions, DEXIE_TOKEN_TAG)
+    if activate and any(
+        version and version.get("environment", {}).get("MEZFIT_BROWSER_PASSWORD_ONLY") == "true"
+        for version in (tagged, existing_dexie)
+    ):
+        raise WebHostingError("Telegram browser login is retired; LoginUrl activation is forbidden.")
 
     def versions():
         values = function_version_list(api, function_id)

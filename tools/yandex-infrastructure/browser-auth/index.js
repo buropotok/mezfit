@@ -1,7 +1,8 @@
 'use strict';
 
 /**
- * Browser-only Telegram sign-in bridge for Yandex Cloud Functions (Node.js 22).
+ * Browser session and password sign-in for Yandex Cloud Functions (Node.js 22).
+ * Legacy OIDC handlers are retained for controlled historical rollback only.
  *
  * This is NOT a substitute for Telegram Mini App initData. A browser cookie
  * can verify browser identity for the session and Dexie token endpoints.
@@ -612,6 +613,10 @@ function readYdbPasswordAccount(login, context) {
   return readYdbIdentity(context, PASSWORD_ACCOUNT_LOOKUP, '$login', login);
 }
 
+function browserPasswordOnly() {
+  return process.env.MEZFIT_BROWSER_PASSWORD_ONLY === 'true';
+}
+
 function passwordAuthEnabled() {
   return process.env.MEZFIT_PASSWORD_AUTH_ENABLED === 'true';
 }
@@ -705,6 +710,8 @@ async function verifiedProfileForSession(profile, config) {
 }
 
 function verifiedSession(event, config, host, now) {
+  // Retire Telegram browser cookies at every shared authorization boundary.
+  if (browserPasswordOnly()) return null;
   const data = verified(readCookies(event)[COOKIE_SESSION], config.key);
   if (!data || (data.version !== 1 && data.version !== 2) || data.host !== host
       || !Number.isSafeInteger(data.telegramUserId) || data.telegramUserId <= 0
@@ -1071,6 +1078,9 @@ async function handleBrowserRequest(event, context, readAccount, readPasswordAcc
   const isTokenRoute = event.path === DEXIE_TOKEN_PATH;
   const isMediaRoute = event.path === DISCUSSION_MEDIA_PATH;
   const isLoginUrl = event.path === LOGIN_URL_PATH;
+  if (browserPasswordOnly() && (isLoginUrl || event.path === '/auth/start' || event.path === '/auth/callback')) {
+    return json(410, { error: 'TELEGRAM_BROWSER_LOGIN_RETIRED' });
+  }
   const sessionOnly = isPasswordLogin || isTokenRoute || isMediaRoute || event.path === '/auth/session' || event.path === '/auth/logout';
   const method = event.httpMethod;
   if ((isTokenRoute || isMediaRoute) && method !== 'POST') {
