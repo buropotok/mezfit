@@ -1,6 +1,7 @@
 import { validateTelegramInitData } from './telegram';
+import { verifyMediaDiagnosticDelegation } from './discussion-media-delegation';
 import {
-  VIDEO_RECORDING_DEVICE_FIELDS, VIDEO_RECORDING_ERROR_CODES,
+  MEDIA_PIPELINE_DIAGNOSTIC_CODES, VIDEO_RECORDING_DEVICE_FIELDS, VIDEO_RECORDING_ERROR_CODES,
   VIDEO_RECORDING_MIME_TYPES, type VideoRecordingDiagnostic,
 } from '../../shared/video-recording-diagnostic';
 
@@ -56,7 +57,19 @@ function parseDiagnostic(raw: unknown): VideoRecordingDiagnostic | null {
   const device: VideoRecordingDiagnostic['device'] = {};
   for (const field of VIDEO_RECORDING_DEVICE_FIELDS) {
     const value = raw.device[field];
-    if (typeof value === 'string') device[field] = value.slice(0, field === 'userAgent' ? 480 : 160);
+    if (typeof value !== 'string') continue;
+    if (field === 'failureReason' || field === 'mp4Attempt' || field === 'webmAttempt') {
+      if (!MEDIA_PIPELINE_DIAGNOSTIC_CODES.some(code => code === value) && !['ok', 'not-needed', 'not-attempted'].includes(value)) continue;
+    } else if (/^(?:source|output|target|storage)(?:SizeBytes|Width|Height|Fps|DurationMs|VideoBitrate|AudioBitrate|QuotaBytes|UsageBytes)$/.test(field)
+      || /^(?:analysis|capability|conversionInit|conversion|outputCheck|preview|preparation|remux|localSave|draft|upload|publish|send)Ms$/.test(field)) {
+      if (!/^\d{1,15}(?:\.\d{1,3})?$/.test(value)) continue;
+    } else if (['sourceMimeType', 'outputMimeType'].includes(field)) {
+      if (!/^(?:video|audio|image)\/[a-z0-9.+-]{1,48}$/i.test(value)) continue;
+    } else if (['sourceVideoCodec', 'sourceAudioCodec', 'pipelineStage', 'mediaKind', 'compressionRequired',
+      'videoDecoder', 'audioEncoder', 'audioDecoder', 'indexedDB', 'storageEstimate'].includes(field)) {
+      if (!/^[a-zA-Z0-9_.-]{1,40}$/.test(value)) continue;
+    }
+    device[field] = value.slice(0, field === 'userAgent' ? 480 : 160);
   }
   return { errorCode: raw.errorCode as VideoRecordingDiagnostic['errorCode'],
     profile: raw.profile, mimeSupport, device };
@@ -66,31 +79,34 @@ function html(value: string): string {
   return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
-export function formatVideoRecordingDiagnostic(report: VideoRecordingDiagnostic): string {
+export function formatVideoRecordingDiagnostic(report: VideoRecordingDiagnostic, browser?: { login?: string }): string {
   const title = errorLabels[report.errorCode] ?? report.errorCode;
   const platform = report.device.telegramPlatform ?? report.device.platform ?? 'unknown';
   const header = [
-    report.profile === 'voice' ? '🚨 <b>Mezfit · Ошибка голосового сообщения</b>'
+    report.errorCode === 'MEDIA_PIPELINE_COMPLETED' || report.errorCode === 'MEDIA_PIPELINE_PREPARED'
+      ? '✅ <b>Mezfit · Диагностика медиа</b>'
+      : report.profile === 'voice' ? '🚨 <b>Mezfit · Ошибка голосового сообщения</b>'
       : report.profile === 'media' ? '🚨 <b>Mezfit · Ошибка медиа</b>'
         : '🚨 <b>Mezfit · Ошибка видеозаписи</b>',
     '<b>' + html(title) + '</b>',
     'Код: <code>' + report.errorCode + '</code>',
-    'Telegram: <code>' + html(platform) + '</code> · ' + html(report.profile),
+    browser ? 'Браузер · ' + html(report.profile) + '\nЛогин: <code>' + html(browser.login ?? 'недоступен') + '</code>'
+      : 'Telegram: <code>' + html(platform) + '</code> · ' + html(report.profile),
     'Время (UTC): <code>' + new Date().toISOString() + '</code>',
   ].join('\n');
   const lines = [
-    'Проверка MIME-типов:',
-    ...VIDEO_RECORDING_MIME_TYPES.map(type => type + ': ' + (report.mimeSupport[type] ?? 'unavailable')),
-    '',
-    'Устройство и WebView:',
+    'Устройство и этапы:',
     ...VIDEO_RECORDING_DEVICE_FIELDS.flatMap(key =>
       report.device[key] === undefined ? [] : [key + ': ' + report.device[key]]),
+    '',
+    'Проверка MIME-типов:',
+    ...VIDEO_RECORDING_MIME_TYPES.map(type => type + ': ' + (report.mimeSupport[type] ?? 'unavailable')),
   ];
   // Telegram sendMessage limits the parsed text to 4096 characters. Keep room for markup.
   const details: string[] = [];
   for (const line of lines) {
     const escaped = html(line);
-    if (details.join('\n').length + escaped.length > 2_700) {
+    if (details.join('\n').length + escaped.length > 3_300) {
       details.push('… дополнительные поля сокращены');
       break;
     }
@@ -122,8 +138,36 @@ export async function handleVideoRecordingDiagnostic(
   const diagnostic = parseDiagnostic(parsed);
   if (!diagnostic) return new Response(null, { status: 400 });
 
+  return deliverDiagnostic(diagnostic, 'tg:' + telegram.user.id, env, chatId, fetchImpl);
+}
+
+/** Browser Auth alone can sign this envelope. No public client actor/login field is trusted. */
+export async function handleBrowserVideoRecordingDiagnostic(
+  request: Request, env: DiagnosticEnv & Pick<Env, 'MEZFIT_MEDIA_DELEGATION_PUBLIC_KEY'>, fetchImpl: typeof fetch = fetch,
+): Promise<Response> {
+  if (request.method !== 'POST') return new Response(null, { status: 405 });
+  if (request.headers.has('origin') || request.headers.has('x-telegram-init-data')) return new Response(null, { status: 403 });
+  const chatId = env.VIDEO_RECORDING_REPORT_CHAT_ID;
+  if (!chatId || !/^\d{5,20}$/.test(chatId)) return new Response(null, { status: 503 });
+  if (!request.headers.get('content-type')?.startsWith('application/json')) return new Response(null, { status: 415 });
+  if (Number(request.headers.get('content-length') ?? '0') > 12_500) return new Response(null, { status: 413 });
+  const body = await request.text();
+  if (body.length > 12_500) return new Response(null, { status: 413 });
+  let raw: unknown;
+  try { raw = JSON.parse(body); } catch { return new Response(null, { status: 400 }); }
+  if (!isRecord(raw) || Object.keys(raw).length !== 1) return new Response(null, { status: 400 });
+  const proof = await verifyMediaDiagnosticDelegation(raw.delegation, env.MEZFIT_MEDIA_DELEGATION_PUBLIC_KEY);
+  if (!proof) return new Response(null, { status: 401 });
+  const diagnostic = parseDiagnostic(proof.report);
+  if (!diagnostic) return new Response(null, { status: 400 });
+  return deliverDiagnostic(diagnostic, proof.actorId, env, chatId, fetchImpl, { login: proof.login });
+}
+
+async function deliverDiagnostic(
+  diagnostic: VideoRecordingDiagnostic, actor: string, env: DiagnosticEnv, chatId: string,
+  fetchImpl: typeof fetch, browser?: { login?: string },
+): Promise<Response> {
   const now = Date.now();
-  const actor = telegram.user.id;
   const eventKey = actor + ':' + diagnostic.errorCode;
   const previous = lastReportByActorAndEvent.get(eventKey);
   if (previous !== undefined && now - previous < MIN_INTERVAL_MS) {
@@ -138,7 +182,7 @@ export async function handleVideoRecordingDiagnostic(
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         chat_id: chatId,
-        text: formatVideoRecordingDiagnostic(diagnostic),
+        text: formatVideoRecordingDiagnostic(diagnostic, browser),
         parse_mode: 'HTML',
         link_preview_options: { is_disabled: true },
       }),
