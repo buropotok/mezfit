@@ -1,4 +1,5 @@
 import Dexie, { type Table } from 'dexie';
+import type { MediaPipelineDiagnosticCode } from '../../shared/video-recording-diagnostic';
 import { ApiError } from '../api';
 import { directMediaUrl } from './directMediaUpload';
 import { DISCUSSION_MEDIA_KEY_PATTERN, discussionMediaObjectSizeLimit } from '../../shared/discussion-media-limits';
@@ -75,6 +76,14 @@ function matches(entry: DiscussionMediaCacheEntry, blob: Blob) {
   return blob.size === entry.sizeBytes && blob.type.split(';', 1)[0] === entry.mimeType;
 }
 
+/** Explain the existing validation result without exposing keys, accounts or file names. */
+function localValidationFailure(entry: DiscussionMediaCacheEntry, blob: Blob): MediaPipelineDiagnosticCode {
+  if (!/^tg:[1-9]\d*$/.test(entry.accountId)) return 'MEDIA_LOCAL_ACCOUNT_INVALID';
+  if (blob.type.split(';', 1)[0] !== entry.mimeType) return 'MEDIA_LOCAL_MIME_MISMATCH';
+  if (blob.size !== entry.sizeBytes) return 'MEDIA_LOCAL_SIZE_MISMATCH';
+  return 'MEDIA_LOCAL_METADATA_INVALID';
+}
+
 export async function readDiscussionMedia(entry: DiscussionMediaCacheEntry): Promise<Blob | null> {
   if (!mediaUrl(entry)) return null;
   const db = new DiscussionMediaDatabase(entry.accountId);
@@ -88,9 +97,14 @@ export async function readDiscussionMedia(entry: DiscussionMediaCacheEntry): Pro
   }
 }
 
-export async function storeDiscussionMedia(entry: DiscussionMediaCacheEntry, blob: Blob, required = false): Promise<void> {
+export async function storeDiscussionMedia(entry: DiscussionMediaCacheEntry, blob: Blob, required = false,
+  onFailure?: (code: MediaPipelineDiagnosticCode) => void,
+): Promise<void> {
   if (!mediaUrl(entry) || !matches(entry, blob)) {
-    if (required) throw new Error('INVALID_LOCAL_MEDIA');
+    if (required) {
+      onFailure?.(localValidationFailure(entry, blob));
+      throw new Error('INVALID_LOCAL_MEDIA');
+    }
     return;
   }
   const db = new DiscussionMediaDatabase(entry.accountId);
@@ -106,12 +120,15 @@ export async function storeDiscussionMedia(entry: DiscussionMediaCacheEntry, blo
 
 export async function storeDiscussionPhoto(
   full: DiscussionMediaCacheEntry, file: Blob, preview: DiscussionPhotoPreview, thumbnail: Blob,
-  retainFull = false,
+  retainFull = false, onFailure?: (code: MediaPipelineDiagnosticCode) => void,
 ): Promise<void> {
   const previewEntry = { ...preview, accountId: full.accountId };
   const keys = photoReplicaKeys(full.storageKey);
   if (!keys || keys[0] !== full.storageKey || keys[1] !== preview.storageKey
     || !mediaUrl(full) || !matches(full, file) || !mediaUrl(previewEntry) || !matches(previewEntry, thumbnail)) {
+    onFailure?.(!mediaUrl(full) || !matches(full, file) ? localValidationFailure(full, file)
+      : !mediaUrl(previewEntry) || !matches(previewEntry, thumbnail) ? localValidationFailure(previewEntry, thumbnail)
+        : 'MEDIA_LOCAL_METADATA_INVALID');
     throw new Error('INVALID_LOCAL_MEDIA');
   }
   const db = new DiscussionMediaDatabase(full.accountId);
