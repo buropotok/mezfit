@@ -52,6 +52,26 @@ export const MEDIA_DIAGNOSTIC_ERROR_CODES = [
   APP_ERROR_CODES.VOICE_RECORD_STOP_FAILED,
 ] as const;
 
+/** Diagnostic-only subcodes; the public/legacy UI support codes remain stable. */
+export const MEDIA_PIPELINE_DIAGNOSTIC_CODES = [
+  'VIDEO_ENCODER_UNAVAILABLE', 'AUDIO_ENCODER_UNAVAILABLE',
+  'VIDEO_CONVERSION_INVALID', 'VIDEO_CONVERSION_FAILED', 'VIDEO_OUTPUT_EMPTY',
+  'VIDEO_COMPRESSION_INSUFFICIENT', 'VIDEO_OUTPUT_TRACKS_INVALID',
+  'VIDEO_OUTPUT_DIMENSIONS_INVALID', 'VIDEO_OUTPUT_DURATION_INVALID', 'VIDEO_OUTPUT_FPS_INVALID',
+  'VIDEO_OUTPUT_ORIENTATION_INVALID', 'VIDEO_PROFILE_PLAYBACK_UNSUPPORTED',
+  'VIDEO_SOURCE_READ_FAILED', 'VIDEO_SOURCE_DIMENSIONS_INVALID', 'VIDEO_SOURCE_DECODER_UNAVAILABLE',
+  'VIDEO_PREVIEW_FRAME_FAILED', 'VIDEO_PREVIEW_ENCODE_FAILED', 'VIDEO_PREPARATION_TIMEOUT',
+  'VIDEO_ATTACHMENT_KEY_FAILED', 'VIDEO_EXPORT_COPY_UNAVAILABLE', 'VIDEO_EXPORT_EMPTY', 'VIDEO_EXPORT_FAILED',
+  'MEDIA_LOCAL_ACCOUNT_INVALID', 'MEDIA_LOCAL_METADATA_INVALID', 'MEDIA_LOCAL_MIME_MISMATCH',
+  'MEDIA_LOCAL_SIZE_MISMATCH', 'MEDIA_LOCAL_PREVIEW_MISSING', 'MEDIA_LOCAL_REPLICA_MISMATCH',
+  'MEDIA_LOCAL_QUOTA_EXCEEDED', 'MEDIA_LOCAL_DATA_CLONE', 'MEDIA_LOCAL_TRANSACTION_INACTIVE',
+  'MEDIA_LOCAL_ABORT', 'MEDIA_LOCAL_INVALID_STATE', 'MEDIA_LOCAL_DB_OPEN_FAILED',
+  'MEDIA_LOCAL_DB_UNAVAILABLE', 'MEDIA_LOCAL_STORAGE_FAILED', 'MEDIA_LOCAL_BIND_FAILED',
+  'MEDIA_PIPELINE_PREPARED', 'MEDIA_PIPELINE_COMPLETED',
+] as const;
+
+export type MediaPipelineDiagnosticCode = typeof MEDIA_PIPELINE_DIAGNOSTIC_CODES[number];
+
 export const VIDEO_RECORDING_ERROR_CODES = [
   'UNSUPPORTED_MP4_AVC', 'MEDIA_API_UNAVAILABLE', 'CAMERA_ACCESS_FAILED',
   'CAMERA_INTERRUPTED', 'CAMERA_PREVIEW_NOT_READY', 'CAMERA_ORIENTATION',
@@ -63,9 +83,19 @@ export const VIDEO_RECORDING_ERROR_CODES = [
   'WEBM_EXACT_TRIM_FAILED', 'WEBM_KEYFRAME_FALLBACK', 'WEBM_TRIM_FAILED',
   'WEBM_TRIM_INSPECTION_FAILED',
   ...MEDIA_DIAGNOSTIC_ERROR_CODES,
+  ...MEDIA_PIPELINE_DIAGNOSTIC_CODES,
 ] as const;
 
 export const VIDEO_RECORDING_DEVICE_FIELDS = [
+  // Put the diagnostic stage and measurements before long environment fields.
+  'failureReason', 'mediaKind', 'pipelineStage', 'sourceMimeType', 'sourceVideoCodec', 'sourceAudioCodec',
+  'sourceSizeBytes', 'sourceWidth', 'sourceHeight', 'sourceFps', 'sourceDurationMs',
+  'outputMimeType', 'outputSizeBytes', 'outputWidth', 'outputHeight', 'outputFps', 'outputDurationMs',
+  'targetVideoBitrate', 'targetAudioBitrate', 'compressionRequired', 'mp4Attempt', 'webmAttempt',
+  'analysisMs', 'capabilityMs', 'conversionInitMs', 'conversionMs', 'outputCheckMs', 'previewMs',
+  'preparationMs', 'remuxMs', 'localSaveMs', 'draftMs', 'uploadMs', 'publishMs', 'sendMs',
+  'videoDecoder', 'audioEncoder', 'audioDecoder', 'indexedDB', 'storageEstimate', 'storageQuotaBytes',
+  'storageUsageBytes', 'deviceModel', 'osVersion', 'browserVersion', 'browserPlatform',
   'preferredFormat', 'selectedFormat', 'selectedCodec', 'videoCodec', 'audioCodec',
   'attemptedFormat', 'failingMimeType', 'trimFallbackCause', 'trimRequested', 'trimActual',
   'errorName', 'recorderMimeType', 'recordingSizeBytes', 'recordingDurationMs',
