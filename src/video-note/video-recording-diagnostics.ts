@@ -22,14 +22,15 @@ function environmentFields(device: TechnicalNavigator): VideoRecordingDiagnostic
   const android = ua.match(/Android ([\d.]+)/);
   const mac = ua.match(/Mac OS X ([\d_]+)/);
   const windows = ua.match(/Windows NT ([\d.]+)/);
+  const desktopIpad = /Macintosh/.test(ua) && device.maxTouchPoints > 1;
   const browser = ua.match(/(YaBrowser|CriOS|FxiOS|EdgiOS|EdgA?|OPR|SamsungBrowser)\/([\d.]+)/)
     ?? ua.match(/(Chrome|Firefox|Version)\/([\d.]+)/);
   const browserName = browser?.[1] === 'Version' && /Safari\//.test(ua) ? 'Safari' : browser?.[1];
   return {
-    browserPlatform: ios ? 'iOS' : android ? 'Android' : mac ? 'macOS' : windows ? 'Windows' : device.userAgentData?.platform,
-    osVersion: (ios?.[1] ?? android?.[1] ?? mac?.[1] ?? windows?.[1])?.replace(/_/g, '.'),
+    browserPlatform: ios ? 'iOS' : desktopIpad ? 'iPadOS' : android ? 'Android' : mac ? 'macOS' : windows ? 'Windows' : device.userAgentData?.platform,
+    osVersion: (ios?.[1] ?? android?.[1] ?? (desktopIpad ? undefined : mac?.[1]) ?? windows?.[1])?.replace(/_/g, '.'),
     browserVersion: browserName && browser ? browserName + ' ' + browser[2] : undefined,
-    deviceModel: /iPhone/.test(ua) ? 'iPhone (точная модель недоступна)' : /iPad/.test(ua) ? 'iPad (точная модель недоступна)' : undefined,
+    deviceModel: /iPhone/.test(ua) ? 'iPhone (точная модель недоступна)' : (/iPad/.test(ua) || desktopIpad) ? 'iPad (точная модель недоступна)' : undefined,
   };
 }
 
