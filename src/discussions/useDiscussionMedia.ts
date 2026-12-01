@@ -8,6 +8,7 @@ import { uploadMirroredDiscussionMedia, acceptMediaReplica, resumeMediaReplicaUp
 import { discardUnpublishedDiscussionPhoto, readDiscussionMedia, storeDiscussionMedia, storeDiscussionPhoto } from '../media/discussionMediaCache';
 import { prepareDiscussionVideoPair } from '../media/discussionVideoPreparation';
 import { prepareVideoExport } from '../media/prepareVideoExport';
+import { MediaPipelineTrace, metric, localMediaFailure, type MediaPipelineFields } from '../media/mediaPipelineDiagnostic';
 import { createDiscussionPhotoPreview, prepareDiscussionPhoto } from '../media/discussionPhotoPreview';
 import { prepareDiscussionMessage, type DiscussionMessageInput } from '../data/cloud/discussions';
 import type { DiscussionMessageView } from '../data/cloud/discussion-views';
@@ -18,7 +19,7 @@ import type { VideoNoteRecording } from '../video-note/useVideoNoteRecorder';
 import type { useDiscussionDraft } from './useDiscussionDraft';
 
 type Selection = Awaited<ReturnType<typeof inspectDiscussionMedia>> & {
-  separate?: DiscussionMessageInput; restored?: boolean; photoPreview?: Blob;
+  separate?: DiscussionMessageInput; restored?: boolean; photoPreview?: Blob; diagnostics?: MediaPipelineFields;
 };
 type Phase = 'idle' | 'checking' | 'uploading' | 'publishing' | 'clearing' | 'failed';
 type OutgoingMedia = Pick<DiscussionMessageInput, 'id' | 'createdAt'> & { attachmentId: string };
@@ -39,13 +40,31 @@ async function bindBrowserSelection(selected: Selection, accountId: string): Pro
     storageKey: `mvp-media/${prefix}/${match[3]}` } };
 }
 
-async function storeSelectedMedia(accountId: string, selected: Selection) {
+async function storeSelectedMedia(accountId: string, selected: Selection, trace: MediaPipelineTrace) {
   const { storageKey, mimeType, sizeBytes, preview, mediaType } = selected.metadata;
   const entry = { accountId, storageKey, mimeType, sizeBytes };
-  if (!preview) return storeDiscussionMedia(entry, selected.file, true);
-  const thumbnail = selected.photoPreview ?? await readDiscussionMedia({ ...preview, accountId });
-  if (!thumbnail) throw new Error('DISCUSSION_PHOTO_PREVIEW_MISSING');
-  return storeDiscussionPhoto(entry, selected.file, preview, thumbnail, mediaType === 'video-note');
+  trace.start('local-save', 'localSaveMs');
+  try {
+    if (!preview) await storeDiscussionMedia(entry, selected.file, true, code => trace.fail(code));
+    else {
+      const thumbnail = selected.photoPreview ?? await readDiscussionMedia({ ...preview, accountId });
+      if (!thumbnail) throw new Error('DISCUSSION_PHOTO_PREVIEW_MISSING');
+      await storeDiscussionPhoto(entry, selected.file, preview, thumbnail, mediaType === 'video-note', code => trace.fail(code));
+    }
+  } catch (reason) {
+    const failure = localMediaFailure(reason);
+    if (!trace.fields.failureReason) trace.fail(failure.code);
+    trace.fields.errorName = failure.errorName;
+    throw reason;
+  } finally { trace.finish(); }
+}
+
+function selectionTrace(selected: Selection) {
+  return new MediaPipelineTrace({ ...selected.diagnostics, mediaKind: selected.metadata.mediaType,
+    mediaMimeType: selected.metadata.mimeType, mediaSizeBytes: metric(selected.file.size),
+    outputMimeType: selected.metadata.mimeType, outputSizeBytes: metric(selected.file.size),
+    outputDurationMs: selected.metadata.durationSeconds === undefined ? undefined : metric(selected.metadata.durationSeconds * 1000),
+  });
 }
 
 // Canonical identifiers are logged; legacy numeric display IDs are preserved
@@ -217,11 +236,18 @@ export function useDiscussionMedia(repository: DiscussionPort, draft: ReturnType
 
   async function prepareVideo(file: File, controller: AbortController, note?: Selection['metadata']): Promise<Selection> {
     setVideoProgress(null);
+    const trace = new MediaPipelineTrace();
     try {
       const pair = await prepareDiscussionVideoPair(file, repository.actorUserId, controller.signal, value => {
         if (active.current === controller && !controller.signal.aborted) setVideoProgress(value);
-      }, note);
-      return { file: pair.file, metadata: pair.metadata, photoPreview: pair.thumbnail };
+      }, note, trace);
+      const diagnostics = trace.snapshot();
+      return { file: pair.file, metadata: pair.metadata, photoPreview: pair.thumbnail, diagnostics };
+    } catch (reason) {
+      if (!controller.signal.aborted && !trace.expectedFailure) {
+        reportVideoRecordingFailure(APP_ERROR_CODES.MEDIA_VIDEO_PREPARATION_FAILED, 'media', trace.snapshot(), repository.actorUserId);
+      }
+      throw reason;
     } finally {
       if (active.current === controller) setVideoProgress(undefined);
     }
@@ -265,6 +291,7 @@ export function useDiscussionMedia(repository: DiscussionPort, draft: ReturnType
       if (active.current !== controller || controller.signal.aborted) return false;
       if (onSelected?.() === false) { setPhase('idle'); return false; }
       setSelection(selected);
+      if (selected.diagnostics) reportVideoRecordingFailure('MEDIA_PIPELINE_PREPARED', 'media', selected.diagnostics, repository.actorUserId);
       if (separate) {
         active.current = null;
         void send(selected);
@@ -326,20 +353,24 @@ export function useDiscussionMedia(repository: DiscussionPort, draft: ReturnType
     resume.current = null;
     setSendingPhotos(true); setError(undefined); setPhase('uploading');
     const first = draft.mediaCommand();
+    let trace: MediaPipelineTrace | undefined;
     try {
       for (const [index, photo] of photos.entries()) {
         if (controller.signal.aborted || !enabledRef.current) return;
         active.current = controller;
-        await storeSelectedMedia(repository.actorUserId, photo);
+        trace = selectionTrace(photo);
+        await storeSelectedMedia(repository.actorUserId, photo, trace);
         const input = index === 0 ? first : prepareDiscussionMessage(draft.threadId, '');
         // Finish this private draft even if the sheet closes during the local write.
+        trace.start('draft', 'draftMs');
         const command = await draft.stageMedia({ ...photo.metadata, uploadState: 'uploading' }, input);
+        trace.finish();
         if (active.current === controller) active.current = null;
         if (index === 0 && command) draft.detachMedia(first.id);
         if (photoSend.current !== controller || !enabledRef.current) return;
         setPhotos(current => current.filter(item => item.metadata.id !== photo.metadata.id));
         if (!command) continue;
-        const selected = { ...photo, separate: command };
+        const selected = { ...photo, separate: command, diagnostics: trace.snapshot() };
         if (controller.signal.aborted) {
           enqueuePending({ command, selected, preview: URL.createObjectURL(selected.file),
             error: 'Фото сохранено на устройстве. Повторите отправку.' });
@@ -350,6 +381,9 @@ export function useDiscussionMedia(repository: DiscussionPort, draft: ReturnType
       }
     } catch {
       if (photoSend.current !== controller || controller.signal.aborted) return;
+      if (trace) reportVideoRecordingFailure(trace.fields.pipelineStage === 'draft'
+        ? APP_ERROR_CODES.MEDIA_SEND_MESSAGE : APP_ERROR_CODES.MEDIA_SEND_LOCAL_SAVE,
+      'media', trace.snapshot(), repository.actorUserId);
       setError('Не удалось сохранить фото на устройстве. Повторите отправку.');
       setPhase('failed');
     } finally {
@@ -421,11 +455,14 @@ export function useDiscussionMedia(repository: DiscussionPort, draft: ReturnType
     interrupted.current = document.visibilityState === 'hidden' || navigator.onLine === false;
     let command: DiscussionMessageInput | null = staged ?? null;
     let savingFile = !staged;
+    const trace = selectionTrace(selected);
+    const sendStarted = performance.now();
     const message = selected.separate ?? draft.mediaCommand();
     setError(undefined);
     try {
       if (browserSession && !staged && !selected.restored && storedKey.current !== selected.metadata.storageKey
         && draft.media?.storageKey !== selected.metadata.storageKey) {
+        trace.fields.pipelineStage = 'local-bind';
         selected = await bindBrowserSelection(selected, repository.actorUserId);
         if (active.current !== controller || controller.signal.aborted) throw new MediaUploadError('CANCELLED');
         setSelection(selected);
@@ -436,18 +473,23 @@ export function useDiscussionMedia(repository: DiscussionPort, draft: ReturnType
         && storedKey.current !== storageKey && draft.media?.storageKey !== storageKey) {
         setPhase('checking');
         try {
+          trace.start('remux', 'remuxMs');
           const file = await prepareVideoExport(selected.file, controller.signal);
+          trace.finish();
+          trace.fields.outputSizeBytes = metric(file.size);
           if (active.current !== controller || controller.signal.aborted) return;
           if (file !== selected.file) {
             const metadata = { ...selected.metadata, mimeType: validateDirectMedia(file), sizeBytes: file.size };
             selected = { ...selected, file, metadata };
             setSelection(selected);
           }
-        } catch {
+        } catch (reason) {
           if (active.current === controller && !controller.signal.aborted) {
             const code = APP_ERROR_CODES.MEDIA_VIDEO_PREPARATION_FAILED;
+            trace.fail(reason instanceof Error && reason.message === 'VIDEO_EXPORT_COPY_UNAVAILABLE' ? 'VIDEO_EXPORT_COPY_UNAVAILABLE'
+              : reason instanceof Error && reason.message === 'VIDEO_EXPORT_EMPTY' ? 'VIDEO_EXPORT_EMPTY' : 'VIDEO_EXPORT_FAILED');
             setError(withErrorCode('Не удалось подготовить длительность видео. Попробуйте ещё раз.', code));
-            reportVideoRecordingFailure(code, 'media', { mediaMimeType: mimeType, mediaSizeBytes: String(selected.file.size) });
+            reportVideoRecordingFailure(code, 'media', trace.snapshot(), repository.actorUserId);
             setPhase('failed');
           }
           return;
@@ -457,12 +499,16 @@ export function useDiscussionMedia(repository: DiscussionPort, draft: ReturnType
       setPhase('uploading');
       const { preview: photoPreview } = selected.metadata;
       if (!staged && (storedKey.current !== storageKey || selected.photoPreview)) {
-        await storeSelectedMedia(repository.actorUserId, selected);
+        await storeSelectedMedia(repository.actorUserId, selected, trace);
         storedKey.current = storageKey;
       }
       savingFile = false;
       // Finish the private draft even if the sheet closes while IndexedDB is writing.
-      command ??= await draft.stageMedia({ ...selected.metadata, uploadState: 'uploading' }, selected.separate);
+      if (!command) {
+        trace.start('draft', 'draftMs');
+        command = await draft.stageMedia({ ...selected.metadata, uploadState: 'uploading' }, selected.separate);
+        trace.finish();
+      }
       if (!enabledRef.current || controller.signal.aborted) throw new MediaUploadError('CANCELLED');
       if (!command) {
         if (active.current === controller) { setSelection(undefined); setOutgoing(undefined); setPhase('idle'); }
@@ -471,15 +517,21 @@ export function useDiscussionMedia(repository: DiscussionPort, draft: ReturnType
       if (!discussionMediaUploadMatchesSession(selected.metadata.storageKey, selected.metadata.mimeType, browserSession)) {
         throw new MediaUploadError('SIGNER_AUTH');
       }
+      trace.start('upload', 'uploadMs');
       const result = await uploadMirroredDiscussionMedia(selected.file, {
         accountId: repository.actorUserId, signal: controller.signal, retryKey: selected.metadata.storageKey,
         ...(browserSession ? { browserSession: true } : {}),
         ...(photoPreview ? { preview: photoPreview } : {}),
       });
+      trace.finish();
       if (!enabledRef.current || controller.signal.aborted) throw new MediaUploadError('CANCELLED');
       publishing.current = true;
       setPhase('publishing');
+      trace.start('publish', 'publishMs');
       const sent = await repository.send(command, result);
+      trace.finish();
+      trace.fields.sendMs = metric(performance.now() - sendStarted);
+      reportVideoRecordingFailure('MEDIA_PIPELINE_COMPLETED', 'media', trace.snapshot(), repository.actorUserId);
       // Upload replication state is operational; a cache failure must not undo publication.
       await acceptMediaReplica(repository.actorUserId, result.key).catch(() => undefined);
       void resumeMediaReplicaUploads(repository.actorUserId, undefined, browserSession);
@@ -513,14 +565,17 @@ export function useDiscussionMedia(repository: DiscussionPort, draft: ReturnType
         : describeSendError(reason, savingFile, controller.signal.aborted, browserSession);
       const failureCode = sendFailureCode(reason, savingFile, controller.signal.aborted);
       if (failureCode !== APP_ERROR_CODES.MEDIA_SEND_CANCELLED) {
+        if (trace.fields.pipelineStage === 'local-bind') trace.fail('MEDIA_LOCAL_BIND_FAILED');
+        trace.fields.sendMs = metric(performance.now() - sendStarted);
         reportVideoRecordingFailure(failureCode, 'media', {
+          ...trace.snapshot(),
           mediaMimeType: selected.metadata.mimeType,
           mediaSizeBytes: String(selected.metadata.sizeBytes),
           ...(reason instanceof MediaUploadError ? {
             mediaUploadStage: reason.stage,
             mediaUploadStatus: reason.status === undefined ? undefined : String(reason.status),
           } : {}),
-        });
+        }, repository.actorUserId);
       }
       if (command) {
         // Network failure is not a failed local save. Keep the private draft and
