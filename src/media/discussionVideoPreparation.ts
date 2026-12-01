@@ -283,7 +283,7 @@ async function prepareVideoFile(file: File, signal: AbortSignal, onProgress: (va
             || (audio && !conversion.utilizedTracks.includes(audio))) {
             const unavailable = conversion.discardedTracks.find(item => item.reason === 'no_encodable_target_codec');
             rejected(unavailable?.track === video ? 'VIDEO_ENCODER_UNAVAILABLE'
-              : unavailable?.track === audio ? 'AUDIO_ENCODER_UNAVAILABLE' : 'VIDEO_CONVERSION_INVALID');
+              : unavailable && unavailable.track === audio ? 'AUDIO_ENCODER_UNAVAILABLE' : 'VIDEO_CONVERSION_INVALID');
             continue;
           }
           trace.start('conversion', 'conversionMs');
@@ -295,7 +295,7 @@ async function prepareVideoFile(file: File, signal: AbortSignal, onProgress: (va
         }
         signal.throwIfAborted();
         trace.start('output-check', 'outputCheckMs');
-        if (!target.buffer) { rejected('VIDEO_OUTPUT_EMPTY'); continue; }
+        if (!target.buffer?.byteLength) { rejected('VIDEO_OUTPUT_EMPTY'); continue; }
         trace.fields.outputSizeBytes = metric(target.buffer.byteLength);
         trace.fields.outputMimeType = profile.type;
         if (target.buffer.byteLength >= file.size * 0.9) { rejected('VIDEO_COMPRESSION_INSUFFICIENT'); continue; }
