@@ -168,7 +168,7 @@ async function deliverDiagnostic(
   fetchImpl: typeof fetch, browser?: { login?: string },
 ): Promise<Response> {
   const now = Date.now();
-  const eventKey = actor + ':' + diagnostic.errorCode;
+  const eventKey = actor + ':' + diagnostic.profile + ':' + diagnostic.errorCode + ':' + (diagnostic.device.failureReason ?? '');
   const previous = lastReportByActorAndEvent.get(eventKey);
   if (previous !== undefined && now - previous < MIN_INTERVAL_MS) {
     return Response.json({ ok: true }, { headers: { 'Cache-Control': 'no-store' } });
