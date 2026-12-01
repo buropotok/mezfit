@@ -623,6 +623,24 @@ export async function verifyDiscussionR2Upload(
 
 /** One-way, Telegram-authenticated technical error report. Never returns private data. */
 export async function sendVideoRecordingDiagnostic(initData: string, report: VideoRecordingDiagnostic): Promise<void> {
+  if (!initData) {
+    // The existing private Browser Auth gateway verifies the same-origin session.
+    const response = await fetch('/api/discussion-media/browser', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ operation: 'diagnostic', report }),
+      credentials: 'same-origin', cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer',
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!response.ok) {
+      void response.body?.cancel().catch(() => undefined);
+      throw new ApiError(response.status, 'Не удалось отправить диагностику', 'DISCUSSION_MEDIA_HTTP');
+    }
+    const result: unknown = await response.json().catch(() => null);
+    if (!isRecord(result) || result.ok !== true) {
+      throw new ApiError(502, 'Не удалось отправить диагностику', 'INVALID_API_RESPONSE');
+    }
+    return;
+  }
   const response = await apiRequest<unknown>(initData, '/api/diagnostics/video-recording', {
     method: 'POST',
     body: JSON.stringify(report),
