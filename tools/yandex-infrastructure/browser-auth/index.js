@@ -816,8 +816,13 @@ async function discussionMedia(event, config, host) {
           report: diagnosticInput.report,
         }) }),
       });
-      await response.body?.cancel().catch(() => {});
-      return response.ok ? json(200, { ok: true }) : tokenError(502, 'DIAGNOSTIC_UNAVAILABLE', 'Diagnostic rejected');
+      if (!response.ok) {
+        await response.body?.cancel().catch(() => {});
+        return tokenError(502, 'DIAGNOSTIC_UNAVAILABLE', 'Diagnostic rejected');
+      }
+      const acknowledgement = await response.json().catch(() => null);
+      return isRecord(acknowledgement) && acknowledgement.ok === true
+        ? json(200, { ok: true }) : tokenError(502, 'DIAGNOSTIC_UNAVAILABLE', 'Invalid diagnostic acknowledgement');
     } catch {
       return tokenError(503, 'DIAGNOSTIC_UNAVAILABLE', 'Diagnostic unavailable');
     }
