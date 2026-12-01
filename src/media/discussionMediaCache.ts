@@ -1,5 +1,6 @@
 import Dexie, { type Table } from 'dexie';
 import type { MediaPipelineDiagnosticCode } from '../../shared/video-recording-diagnostic';
+import { LocalMediaValidationError } from './mediaPipelineDiagnostic';
 import { ApiError } from '../api';
 import { directMediaUrl } from './directMediaUpload';
 import { DISCUSSION_MEDIA_KEY_PATTERN, discussionMediaObjectSizeLimit } from '../../shared/discussion-media-limits';
@@ -97,14 +98,9 @@ export async function readDiscussionMedia(entry: DiscussionMediaCacheEntry): Pro
   }
 }
 
-export async function storeDiscussionMedia(entry: DiscussionMediaCacheEntry, blob: Blob, required = false,
-  onFailure?: (code: MediaPipelineDiagnosticCode) => void,
-): Promise<void> {
+export async function storeDiscussionMedia(entry: DiscussionMediaCacheEntry, blob: Blob, required = false): Promise<void> {
   if (!mediaUrl(entry) || !matches(entry, blob)) {
-    if (required) {
-      onFailure?.(localValidationFailure(entry, blob));
-      throw new Error('INVALID_LOCAL_MEDIA');
-    }
+    if (required) throw new LocalMediaValidationError(localValidationFailure(entry, blob));
     return;
   }
   const db = new DiscussionMediaDatabase(entry.accountId);
@@ -120,16 +116,15 @@ export async function storeDiscussionMedia(entry: DiscussionMediaCacheEntry, blo
 
 export async function storeDiscussionPhoto(
   full: DiscussionMediaCacheEntry, file: Blob, preview: DiscussionPhotoPreview, thumbnail: Blob,
-  retainFull = false, onFailure?: (code: MediaPipelineDiagnosticCode) => void,
+  retainFull = false,
 ): Promise<void> {
   const previewEntry = { ...preview, accountId: full.accountId };
   const keys = photoReplicaKeys(full.storageKey);
   if (!keys || keys[0] !== full.storageKey || keys[1] !== preview.storageKey
     || !mediaUrl(full) || !matches(full, file) || !mediaUrl(previewEntry) || !matches(previewEntry, thumbnail)) {
-    onFailure?.(!mediaUrl(full) || !matches(full, file) ? localValidationFailure(full, file)
+    throw new LocalMediaValidationError(!mediaUrl(full) || !matches(full, file) ? localValidationFailure(full, file)
       : !mediaUrl(previewEntry) || !matches(previewEntry, thumbnail) ? localValidationFailure(previewEntry, thumbnail)
         : 'MEDIA_LOCAL_METADATA_INVALID');
-    throw new Error('INVALID_LOCAL_MEDIA');
   }
   const db = new DiscussionMediaDatabase(full.accountId);
   try {
