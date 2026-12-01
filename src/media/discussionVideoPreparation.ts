@@ -125,6 +125,9 @@ async function createDiscussionVideoPreview(file: Blob, duration: number, note: 
     }
     if (!video.videoWidth || !video.videoHeight) throw preparationError('В видео нет доступных кадров.');
     const playbackDuration = Math.min(maxDuration, measured);
+    Object.assign(trace.fields, { outputWidth: metric(video.videoWidth), outputHeight: metric(video.videoHeight),
+      outputDurationMs: metric(playbackDuration * 1000), ...(note ? { sourceWidth: metric(video.videoWidth),
+        sourceHeight: metric(video.videoHeight), sourceDurationMs: metric(playbackDuration * 1000) } : {}) });
     if (!await captureOrientedVideoFrame(canvas, file, playbackDuration, note, signal)) {
       const scale = Math.min(1, 480 / Math.max(video.videoWidth, video.videoHeight));
       const width = Math.max(1, Math.round(video.videoWidth * scale));
@@ -237,6 +240,7 @@ async function prepareVideoFile(file: File, signal: AbortSignal, onProgress: (va
       return { file: full, duration };
     }
     trace.start('capability', 'capabilityMs');
+    trace.fail('VIDEO_SOURCE_DECODER_UNAVAILABLE');
     if (!await video.canDecode()) {
       trace.fail('VIDEO_SOURCE_DECODER_UNAVAILABLE');
       throw preparationError('Кодек видео недоступен на этом устройстве. Выберите другой файл.');
