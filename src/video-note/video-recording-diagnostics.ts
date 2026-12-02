@@ -1,7 +1,7 @@
 import { sendVideoRecordingDiagnostic } from '../api';
 import { getTelegramWebApp } from '../telegram';
 import {
-  VIDEO_RECORDING_MIME_TYPES, type VideoRecordingDiagnostic,
+  isVideoHardwareAccelerationMode, VIDEO_RECORDING_MIME_TYPES, type VideoRecordingDiagnostic,
   type VideoRecordingErrorCode, type VideoRecordingProfile,
 } from '../../shared/video-recording-diagnostic';
 
@@ -129,7 +129,8 @@ export function reportVideoRecordingFailure(
 ): void {
   try {
     const initData = getTelegramWebApp()?.initData ?? '';
-    const key = (expectedSubject ?? '') + ':' + profile + ':' + errorCode + ':' + (extra.failureReason ?? '');
+    const mode = isVideoHardwareAccelerationMode(extra.hardwareAccelerationMode) ? extra.hardwareAccelerationMode : '';
+    const key = (expectedSubject ?? '') + ':' + profile + ':' + errorCode + ':' + (extra.failureReason ?? '') + ':' + mode;
     const now = Date.now();
     const previous = lastReported.get(key);
     if (previous !== undefined && now - previous < MIN_REPEAT_MS) return;

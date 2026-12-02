@@ -3,6 +3,7 @@ import type { MediaPipelineDiagnosticCode, VideoRecordingDiagnostic } from '../.
 export type MediaPipelineFields = VideoRecordingDiagnostic['device'];
 type Timing = 'analysisMs' | 'capabilityMs' | 'conversionInitMs' | 'conversionMs' | 'outputCheckMs'
   | 'previewMs' | 'remuxMs' | 'localSaveMs' | 'draftMs' | 'uploadMs' | 'publishMs';
+type ProfileTiming = `${'mp4' | 'webm'}Conversion${'' | 'Init'}Ms`;
 
 export function metric(value: number): string | undefined {
   return Number.isFinite(value) && value >= 0 ? String(Math.round(value * 1000) / 1000) : undefined;
@@ -12,18 +13,20 @@ export function metric(value: number): string | undefined {
 export class MediaPipelineTrace {
   readonly fields: MediaPipelineFields;
   expectedFailure = false;
-  private running?: { field: Timing; start: number };
+  private running?: { field: Timing; start: number; profileField?: ProfileTiming };
   constructor(fields: MediaPipelineFields = {}) { this.fields = { ...fields }; }
-  start(stage: string, field: Timing) {
+  start(stage: string, field: Timing, profileField?: ProfileTiming) {
     this.finish();
     this.fields.pipelineStage = stage;
-    this.running = { field, start: performance.now() };
+    this.running = { field, start: performance.now(), profileField };
   }
   finish() {
     if (!this.running) return;
-    const { field, start } = this.running;
+    const { field, start, profileField } = this.running;
     this.running = undefined;
-    this.fields[field] = metric(Number(this.fields[field] ?? 0) + performance.now() - start);
+    const elapsed = performance.now() - start;
+    this.fields[field] = metric(Number(this.fields[field] ?? 0) + elapsed);
+    if (profileField) this.fields[profileField] = metric(elapsed);
   }
   fail(code: MediaPipelineDiagnosticCode) { this.fields.failureReason = code; }
   snapshot(): MediaPipelineFields { this.finish(); return { ...this.fields }; }

@@ -51,6 +51,7 @@ import { ResistanceBandsSettings } from './ResistanceBandsSettings';
 import { WorkoutReminderSettings } from './WorkoutReminderSettings';
 import { VideoNoteModule } from './VideoNoteModule';
 import { VideoRecordingFormatControl } from './VideoRecordingFormatControl';
+import { VideoHardwareAccelerationControl } from './VideoHardwareAccelerationControl';
 import { VoiceMessageModule } from './VoiceMessageModule';
 import './settings-page.css';
 
@@ -867,6 +868,10 @@ export function SettingsPage({
         </Text>
         <VideoRecordingFormatControl />
         <VideoNoteModule />
+      </section>
+
+      <section className="modules-gallery__example" aria-label="Сжатие видео в чате">
+        <VideoHardwareAccelerationControl />
       </section>
 
       <section className="modules-gallery__example" aria-labelledby="module-voice-note-title">

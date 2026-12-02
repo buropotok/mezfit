@@ -88,11 +88,15 @@ export const VIDEO_RECORDING_ERROR_CODES = [
 
 export const VIDEO_RECORDING_DEVICE_FIELDS = [
   // Put the diagnostic stage and measurements before long environment fields.
-  'failureReason', 'mediaKind', 'pipelineStage', 'sourceMimeType', 'sourceVideoCodec', 'sourceAudioCodec',
+  'failureReason', 'mediaKind', 'pipelineStage', 'hardwareAccelerationMode',
+  'sourceMimeType', 'sourceVideoCodec', 'sourceAudioCodec',
   'sourceSizeBytes', 'sourceWidth', 'sourceHeight', 'sourceFps', 'sourceDurationMs',
-  'outputMimeType', 'outputSizeBytes', 'outputWidth', 'outputHeight', 'outputFps', 'outputDurationMs',
+  'outputMimeType', 'outputVideoCodec', 'outputAudioCodec',
+  'outputSizeBytes', 'outputWidth', 'outputHeight', 'outputFps', 'outputDurationMs',
   'targetVideoBitrate', 'targetAudioBitrate', 'compressionRequired', 'mp4Attempt', 'webmAttempt',
-  'analysisMs', 'capabilityMs', 'conversionInitMs', 'conversionMs', 'outputCheckMs', 'previewMs',
+  'analysisMs', 'capabilityMs', 'conversionInitMs', 'conversionMs',
+  'mp4ConversionInitMs', 'mp4ConversionMs', 'webmConversionInitMs', 'webmConversionMs',
+  'outputCheckMs', 'previewMs',
   'preparationMs', 'remuxMs', 'localSaveMs', 'draftMs', 'uploadMs', 'publishMs', 'sendMs',
   'videoDecoder', 'audioEncoder', 'audioDecoder', 'indexedDB', 'storageEstimate', 'storageQuotaBytes',
   'storageUsageBytes', 'deviceModel', 'osVersion', 'browserVersion', 'browserPlatform',
@@ -112,11 +116,19 @@ export const VIDEO_RECORDING_DEVICE_FIELDS = [
   'cameraRequestedSize', 'cameraPreviewSize', 'cameraFallbackResult',
 ] as const;
 
+export type VideoHardwareAccelerationMode = 'no-preference' | 'prefer-hardware';
+
+export function isVideoHardwareAccelerationMode(value: unknown): value is VideoHardwareAccelerationMode {
+  return value === 'no-preference' || value === 'prefer-hardware';
+}
+
 export type VideoRecordingErrorCode = typeof VIDEO_RECORDING_ERROR_CODES[number];
 export type VideoRecordingProfile = 'circle' | 'portrait' | 'landscape' | 'media' | 'voice';
 export type VideoRecordingDiagnostic = {
   errorCode: VideoRecordingErrorCode;
   profile: VideoRecordingProfile;
   mimeSupport: Record<string, 'yes' | 'no' | 'unavailable'>;
-  device: Partial<Record<typeof VIDEO_RECORDING_DEVICE_FIELDS[number], string>>;
+  device: Partial<Record<Exclude<typeof VIDEO_RECORDING_DEVICE_FIELDS[number], 'hardwareAccelerationMode'>, string>> & {
+    hardwareAccelerationMode?: VideoHardwareAccelerationMode;
+  };
 };

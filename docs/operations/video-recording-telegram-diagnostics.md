@@ -139,7 +139,8 @@ The report includes, where available:
   Existing user-visible codes, including numeric code 10, remain unchanged.
 - MEDIA_PIPELINE_PREPARED and MEDIA_PIPELINE_COMPLETED are temporary success
   measurements. Client throttling (five minutes) and server throttling (15 seconds)
-  are per account when known, profile, code and failure reason. Distinct reasons
+  are per account when known, profile, code, failure reason and hardware
+  acceleration mode when reported. Distinct reasons
   are not suppressed as duplicates. Reports are best-effort, not an audit log.
 
 The browser may not reveal the precise iPhone model or OS version; unavailable
@@ -155,3 +156,37 @@ media** workflow on merged main with operation `enable` and confirmation
 Browser Auth function before publishing the SPA. Until that is done, existing
 Browser Auth deployments may reject the new operation; diagnostic delivery remains
 best-effort. No live deployment is part of this PR.
+
+## A/B benchmark for ordinary chat video
+
+In Settings → Modules, use **Аппаратное ускорение видео**. **Авто**
+requests `no-preference` and **Предпочитать аппаратное** requests
+`prefer-hardware`. The selection is local to the device and is read at the
+start of preparing a new regular chat video. It is passed to the existing
+transcode for every attempted output profile. The reported
+`hardwareAccelerationMode` records the request. The browser chooses the
+actual implementation.
+
+1. After deploying the app and diagnostic Worker, select the same unedited
+   gallery video requiring compression (for example 4K) in the same chat and
+   on the same device, browser and OS. Start from a fresh file selection for
+   each run. Keep temperature, charge and power mode comparable. Use **Авто**
+   for one run and **Предпочитать аппаратное** for the other.
+2. Compare the `MEDIA_PIPELINE_PREPARED` reports in the technical Telegram
+   chat. Match successful runs with the same output profile and parameters.
+   Record failures as well. Compare `conversionMs`, `preparationMs` and
+   `mp4ConversionInitMs` / `mp4ConversionMs` or
+   `webmConversionInitMs` / `webmConversionMs`. The profile result shows
+   `not-needed` when compression was unnecessary, `not-attempted` for a
+   skipped profile, `ok` for a valid result, or a failure code. Timings are
+   emitted for stages reached. Skip runs with `compressionRequired: false`
+   when measuring acceleration. Compare upload and send times separately.
+3. If possible, alternate the order and compare medians of repeated
+   successful, comparable runs. Reports with the same event and mode may be
+   suppressed for five minutes on the client and 15 seconds on the Worker.
+   Try iPhone Safari, iPhone Yandex Browser, Android Chrome and, if available,
+   Telegram WebView. Check the recipient can play the result. Also exercise
+   regular camera video where the recording actually requires compression.
+
+Return to **Авто** to restore the default. Actual acceleration and compatibility
+on these devices are measured after rollout.
