@@ -18,3 +18,18 @@
 .discussion-inbox__group-icon { display: inline-flex; width: 24px; height: 24px; }
 .discussion-inbox__group-chevron { display: inline-flex; width: 16px; height: 16px; }
 .discussion-inbox__group-chevron[data-expanded='true'] { transform: rotate(90deg); }
+
+.discussion-inbox__workout-branch {
+  margin-inline-start: var(--ui-space-2);
+  border-inline-start: 1px solid var(--ui-color-border);
+  padding-inline-start: var(--ui-space-2);
+}
+.discussion-inbox__leaf-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--ui-space-1);
+  min-width: 0;
+}
+.discussion-inbox__leaf-date { margin-inline-start: auto; text-align: end; white-space: nowrap; }
