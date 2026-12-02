@@ -57,15 +57,19 @@ jobs:
       - name: Verify the public connectivity marker before publishing
         if: steps.current.outputs.release == 'true'
         run: python3 tools/yandex-infrastructure/smoke_entry_health.py
-      - name: Assemble only the independent entry page
+      - uses: actions/setup-node@v4
         if: steps.current.outputs.release == 'true'
-        run: |
-          set -euo pipefail
-          mkdir -p entry-site
-          for file in index.html styles.css access.js; do
-            cp "tools/mezfit-access-page/$file" entry-site/
-            test -s "entry-site/$file"
-          done
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+        if: steps.current.outputs.release == 'true'
+      - name: Build the independent HTML entry page
+        if: steps.current.outputs.release == 'true'
+        run: >-
+          npx --no-install vite build tools/mezfit-access-page
+          --config tools/mezfit-access-page/vite.config.mjs
+          --outDir ../../entry-site
       - uses: actions/configure-pages@v5
         if: steps.current.outputs.release == 'true'
       - uses: actions/upload-pages-artifact@v3

@@ -251,13 +251,21 @@ function ClientCoachAwareNavigationShell(props: ComponentProps<typeof UserProfil
     selectedCoach={props.activeRole === 'client' ? selectedCoach : null} />;
 }
 
-export function App() {
+export function App({ browserIdentity }: { browserIdentity?: PasswordBrowserIdentity } = {}) {
   const [sessionKey, setSessionKey] = useState(0);
-  return <AppSession key={sessionKey} onSignedOut={() => setSessionKey(key => key + 1)} />;
+  return <AppSession key={sessionKey} browserIdentity={browserIdentity} onSignedOut={() => {
+    if (browserIdentity) window.location.reload();
+    else setSessionKey(key => key + 1);
+  }} />;
 }
 
-function AppSession({ onSignedOut }: { onSignedOut: () => void }) {
-  const [state, dispatch] = useReducer(reducer, { status: 'loading' });
+function AppSession({ onSignedOut, browserIdentity }: {
+  onSignedOut: () => void;
+  browserIdentity?: PasswordBrowserIdentity;
+}) {
+  const [state, dispatch] = useReducer(reducer, browserIdentity, (identity): State => identity
+    ? reducer({ status: 'loading' }, { type: 'password-session', identity })
+    : { status: 'loading' });
   const [logoutState, setLogoutState] = useState<'idle' | 'pending' | 'error'>('idle');
   const openPasswordWorkspace = useCallback((identity: PasswordBrowserIdentity) => {
     dispatch({ type: 'password-session', identity });
@@ -332,6 +340,7 @@ function AppSession({ onSignedOut }: { onSignedOut: () => void }) {
   }, [fontFamily]);
 
   useEffect(() => {
+    if (browserIdentity) return;
     const webApp = getTelegramWebApp();
     if (!webApp?.initData) {
       dispatch({ type: 'outside-telegram' });
@@ -386,7 +395,7 @@ function AppSession({ onSignedOut }: { onSignedOut: () => void }) {
         // Transient transport failure: keep the confirmed local session readable.
       });
     return () => { cancelled = true; };
-  }, []);
+  }, [browserIdentity]);
 
   if (state.status === 'loading') return <main className="center"><p>Подключаем Mezfit…</p></main>;
 

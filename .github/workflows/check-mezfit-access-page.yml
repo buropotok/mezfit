@@ -4,6 +4,10 @@ on:
   pull_request:
     paths:
       - "tools/mezfit-access-page/**"
+      - "src/ui/html-entry/**"
+      - "src/ui/GlassSurface.css"
+      - "src/ui/glassMaterial.ts"
+      - "src/ui/liquidPopoverGeometry.ts"
       - ".github/workflows/check-mezfit-access-page.yml"
       - ".github/workflows/deploy-mezfit-entry.yml"
       - "tools/yandex-infrastructure/web_hosting.py"
@@ -22,3 +26,9 @@ jobs:
           node-version: 22
       - name: Review standalone access page contracts
         run: node --test tools/mezfit-access-page/check-access.mjs
+      - run: npm ci
+      - name: Verify the independent HTML build
+        run: >-
+          npx --no-install vite build tools/mezfit-access-page
+          --config tools/mezfit-access-page/vite.config.mjs
+          --outDir ../../entry-site

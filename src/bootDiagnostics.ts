@@ -18,9 +18,11 @@ interface BootRuntime {
   finish(): void;
   getLaunchStartParam?(): string | null;
   telegramSdkReady?: Promise<void>;
+  pauseWatchdog?(): void;
+  resumeWatchdog?(): void;
 }
 
-function getBootRuntime(): BootRuntime | undefined {
+export function getBootRuntime(): BootRuntime | undefined {
   if (typeof window === 'undefined') return undefined;
   return (window as Window & { __MEZFIT_BOOT__?: BootRuntime }).__MEZFIT_BOOT__;
 }
