@@ -17,10 +17,15 @@ export function useCoachDiscussionWorkoutLabels(db: MezfitCloudDatabase | undefi
   useEffect(() => {
     if (!scope) return;
     let active = true;
-    const subscription = observeCoachDiscussionWorkoutLabels(scope.db, scope.actor,
-      labels => { if (active) setSnapshot({ scope, labels, failed: false }); },
-      () => { if (active) setSnapshot({ scope, labels: EMPTY_LABELS, failed: true }); });
-    return () => { active = false; subscription.unsubscribe(); };
+    const fail = () => { if (active) setSnapshot({ scope, labels: EMPTY_LABELS, failed: true }); };
+    try {
+      const subscription = observeCoachDiscussionWorkoutLabels(scope.db, scope.actor,
+        labels => { if (active) setSnapshot({ scope, labels, failed: false }); }, fail);
+      return () => { active = false; subscription.unsubscribe(); };
+    } catch {
+      fail();
+      active = false;
+    }
   }, [scope]);
   const current = snapshot?.scope === scope ? snapshot : null;
   return { labels: current?.labels ?? EMPTY_LABELS, failed: current?.failed ?? false,
