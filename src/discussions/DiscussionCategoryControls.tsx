@@ -8,6 +8,7 @@ import {
   type ResolvedDiscussionCategory,
 } from '../data/cloud/discussion-organization';
 import type { DiscussionThread } from '../data/cloud/discussion-contracts';
+import { loadBrowserGlassSettings } from '../glassSettings';
 import { IconButton, LiquidPopover, MezfitDialog, MezfitDialogButton, Text, type LiquidPopoverItem } from '../ui';
 
 export const categoryTabValue = (category: ResolvedDiscussionCategory) =>
@@ -129,7 +130,7 @@ export function DiscussionCategoryMenu({ category, scope, disabled, available, o
   ];
   return <LiquidPopover isOpen={open} onOpenChange={value => {
     if (!value || !disabled) setOpen(value);
-  }} triggerRef={trigger} label={label}
+  }} triggerRef={trigger} label={label} {...loadBrowserGlassSettings()}
     trigger={<IconButton size="compact" ref={trigger} icon="dots-vertical" label={label} disabled={disabled}
       aria-haspopup="menu" aria-expanded={open} />}
     onPresentationChange={presented => {
@@ -190,5 +191,6 @@ export function DiscussionMoveMenu({ title, free, actions, onMove, onDelete }: {
       onSelect: () => { deleteRequested.current = true; } }] : []),
   ];
   return <LiquidPopover isOpen={menu === 'open'} onOpenChange={open => setMenu(open ? 'open' : 'closing')}
-    onPresentationChange={onPresentationChange} triggerRef={trigger} label={label} trigger={button} items={items} />;
+    onPresentationChange={onPresentationChange} triggerRef={trigger} label={label} trigger={button} items={items}
+    {...loadBrowserGlassSettings()} />;
 }
