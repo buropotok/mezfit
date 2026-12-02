@@ -20,11 +20,6 @@ export type ClientDiscussionGroup = {
   unread: number;
 };
 
-export function isWorkoutDiscussion(row: DiscussionInboxRow): boolean {
-  const { kind } = row.thread.anchor;
-  return kind === 'workout' || kind === 'exercise' || kind === 'set';
-}
-
 /** Group only the already authorized, category- and filter-scoped feed.
  * Never infer identity from names, dates, source program IDs or contact names.
  * Sort by the most recent visible message; every row belongs to one group. */
