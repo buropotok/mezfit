@@ -1,10 +1,7 @@
 import type { DiscussionWorkout } from '../../shared/discussion-anchor';
 import type { DiscussionInboxRow } from './DiscussionsProvider';
 import { sortDiscussionFeed } from './feed-presentation';
-
-export function discussionWorkoutGroupKey(realmId: string, workout: DiscussionWorkout): string {
-  return JSON.stringify([realmId, workout.kind, workout.id]);
-}
+import { discussionWorkoutGroupKey } from '../data/cloud/discussion-workout-labels';
 
 export type WorkoutDiscussionGroup = {
   key: string;
