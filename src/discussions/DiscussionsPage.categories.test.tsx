@@ -286,6 +286,30 @@ describe('discussion category tabs', () => {
 });
 
 describe('category actions', () => {
+  it('keeps entity navigation and category assignment independent in the grouped Coach row menu', async () => {
+    const program = row('Силовая');
+    state.rows = [program];
+    state.assign.mockResolvedValue(undefined);
+    render(<DiscussionsPage role="coach" onNavigationContextChange={navigation} />);
+    emit([[program, 'training']], [earlier]);
+    click('Обсуждения клиента: Анна');
+    expect(screen.queryByRole('button', { name: 'К программе: Силовая' })).toBeNull();
+    click('Действия обсуждения: Силовая');
+    const menu = screen.getByRole('menu', { name: 'Действия обсуждения: Силовая' });
+    expect(within(menu).getByRole('menuitem', { name: 'К программе' })).toBeTruthy();
+    expect(within(menu).getByRole('menuitem', { name: earlier.name })).toBeTruthy();
+    click('К программе', 'menuitem');
+    expect(screen.getByText('Назад к списку')).toBeTruthy();
+    expect(state.ensure).not.toHaveBeenCalled();
+    expect(state.assign).not.toHaveBeenCalled();
+    click('Назад к списку');
+    click('Действия обсуждения: Силовая');
+    await act(async () => click(earlier.name, 'menuitem'));
+    expect(state.assign).toHaveBeenCalledExactlyOnceWith(program.thread, inCustom(earlier));
+    expect(state.ensure).not.toHaveBeenCalled();
+    expect(screen.queryByText('Назад к списку')).toBeNull();
+  });
+
   it('passes the selected preset, optics and blur to both discussion inbox menus', () => {
     saveBrowserGlassSettings({ preset: 'blue', optics: true, blur: 9 });
     const program = row('Программа');
