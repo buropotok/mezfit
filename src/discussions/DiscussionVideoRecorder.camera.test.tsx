@@ -35,6 +35,16 @@ function openRecorder() {
   };
 }
 
+async function showFrame(preview: HTMLVideoElement, width = 720, height = 1280) {
+  Object.defineProperties(preview, {
+    videoWidth: { value: width, configurable: true },
+    videoHeight: { value: height, configurable: true },
+    readyState: { value: 2, configurable: true },
+  });
+  fireEvent.loadedData(preview);
+  await screen.findByRole('button', { name: 'Начать запись' });
+}
+
 afterEach(() => {
   cleanup();
   window.dispatchEvent(new Event('pagehide'));
@@ -56,8 +66,13 @@ it('switches the live preview both ways and records from the selected camera', a
 
   const preview = screen.getByLabelText<HTMLVideoElement>('Изображение с камеры');
   await waitFor(() => expect(preview.srcObject).toBe(rear.stream));
+  const landscape = window.screen.orientation?.type.startsWith('landscape');
+  const width = landscape ? 1280 : 720;
+  const height = landscape ? 720 : 1280;
+  await showFrame(preview, width, height);
   fireEvent.click(screen.getByRole('button', { name: 'Переключить на фронтальную камеру' }));
   await waitFor(() => expect(preview.srcObject).toBe(front.stream));
+  await showFrame(preview, width, height);
   expect(rear.video.stop).toHaveBeenCalledOnce();
   expect(getUserMedia).toHaveBeenNthCalledWith(2, expect.objectContaining({
     video: expect.objectContaining({ facingMode: { exact: 'user' } }),
@@ -65,16 +80,14 @@ it('switches the live preview both ways and records from the selected camera', a
 
   fireEvent.click(screen.getByRole('button', { name: 'Переключить на заднюю камеру' }));
   await waitFor(() => expect(preview.srcObject).toBe(rearAgain.stream));
+  await showFrame(preview, width, height);
   expect(getUserMedia).toHaveBeenNthCalledWith(3, expect.objectContaining({
     video: expect.objectContaining({ facingMode: { exact: 'environment' } }),
   }));
 
   fireEvent.click(screen.getByRole('button', { name: 'Переключить на фронтальную камеру' }));
   await waitFor(() => expect(preview.srcObject).toBe(frontAgain.stream));
-  const landscape = window.screen.orientation?.type.startsWith('landscape');
-  Object.defineProperties(preview, {
-    videoWidth: { value: landscape ? 1280 : 720 }, videoHeight: { value: landscape ? 720 : 1280 }, readyState: { value: 2 },
-  });
+  await showFrame(preview, width, height);
   fireEvent.click(screen.getByRole('button', { name: 'Начать запись' }));
   expect(record).toHaveBeenCalledExactlyOnceWith(frontAgain.stream);
   expect(getUserMedia).toHaveBeenCalledTimes(4);
@@ -91,6 +104,7 @@ it('reports when the WebView returns the wrong camera and lets the user switch b
 
   const preview = screen.getByLabelText<HTMLVideoElement>('Изображение с камеры');
   await waitFor(() => expect(preview.srcObject).toBe(fallbackFront.stream));
+  await showFrame(preview);
   fireEvent.click(screen.getByRole('button', { name: 'Переключить на заднюю камеру' }));
   expect((await screen.findByRole('alert')).textContent).toContain('Выбранная камера недоступна');
   expect(preview.srcObject).toBeNull();
@@ -125,7 +139,7 @@ it('offers the WebView update on Android when recording in H.264 is unavailable'
 it.each([
   ['landscape-primary', 1280, 720],
   ['portrait-primary', 720, 1280],
-] as const)('requests HD from the rear camera in %s and records that stream', async (orientation, width, height) => {
+] as const)('opens the rear camera by facing in %s and records its ready HD stream', async (orientation, width, height) => {
   const rear = camera('environment');
   const { open, getUserMedia } = openRecorder();
   Object.defineProperty(navigator.mediaDevices, 'getSupportedConstraints', { value: () => ({ resizeMode: true }) });
@@ -136,19 +150,13 @@ it.each([
   const preview = screen.getByLabelText<HTMLVideoElement>('Изображение с камеры');
   await waitFor(() => expect(preview.srcObject).toBe(rear.stream));
   expect(getUserMedia).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-    video: expect.objectContaining({
-      facingMode: { ideal: 'environment' },
-      width: { ideal: width },
-      height: { ideal: height },
-      advanced: [{ width: { exact: width }, height: { exact: height } }],
-      resizeMode: { ideal: 'crop-and-scale' },
-    }),
+    video: { facingMode: { ideal: 'environment' } },
   }));
-  Object.defineProperties(preview, {
-    videoWidth: { value: width }, videoHeight: { value: height }, readyState: { value: 2 },
-  });
+  expect(record).not.toHaveBeenCalled();
+  await showFrame(preview, width, height);
   fireEvent.click(screen.getByRole('button', { name: 'Начать запись' }));
-  expect(record).toHaveBeenCalledExactlyOnceWith(rear.stream);
+  await waitFor(() => expect(record).toHaveBeenCalledExactlyOnceWith(rear.stream));
+  expect(getUserMedia).toHaveBeenCalledOnce();
 });
 
 it('recovers the native portrait preview before recording when the rear HD stream starts wide', async () => {
@@ -170,10 +178,11 @@ it('recovers the native portrait preview before recording when the rear HD strea
   });
   fireEvent.loadedData(preview);
 
+  await waitFor(() => expect(applyConstraints).toHaveBeenCalledExactlyOnceWith({
+    width: { ideal: 720 }, height: { ideal: 1280 }, frameRate: { ideal: 30 },
+  }));
+  fireEvent.resize(preview);
   const shutter = await screen.findByRole('button', { name: 'Начать запись' });
-  expect(applyConstraints).toHaveBeenCalledExactlyOnceWith({
-    width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 }, resizeMode: { exact: 'none' },
-  });
   expect(preview.videoWidth).toBe(720);
   expect(preview.videoHeight).toBe(1280);
   expect(record).not.toHaveBeenCalled();

@@ -18,6 +18,7 @@ const errorLabels: Partial<Record<VideoRecordingDiagnostic['errorCode'], string>
   CAMERA_PREVIEW_NOT_READY: 'Изображение камеры ещё не готово',
   CAMERA_ORIENTATION: 'Ориентация видеопотока не совпала',
   CAMERA_ORIENTATION_FALLBACK: 'Повторная настройка ориентации камеры',
+  CAMERA_PROFILE_READY: 'Камера готова к видеозаписи',
   RECORDER_START_FAILED: 'MediaRecorder не запустился',
   RECORDER_RUNTIME_FAILED: 'Ошибка во время записи',
   RECORDER_STOP_FAILED: 'Не удалось завершить запись',
@@ -62,7 +63,17 @@ function parseDiagnostic(raw: unknown): VideoRecordingDiagnostic | null {
       continue;
     }
     if (typeof value !== 'string') continue;
-    if (field === 'failureReason' || field === 'mp4Attempt' || field === 'webmAttempt') {
+    if (field === 'cameraRequestedFacing') {
+      if (value !== 'environment' && value !== 'user') continue;
+    } else if (field === 'cameraAcquisition') {
+      if (!['device-exact', 'facing-exact', 'facing-ideal', 'device-to-facing', 'reused'].includes(value)) continue;
+    } else if (field === 'cameraRecovery') {
+      if (!['constraints-failed', 'orientation-mismatch', 'sensor-dimensions'].includes(value)) continue;
+    } else if (field === 'cameraInitialSize') {
+      if (!/^\d{1,5}x\d{1,5}$/.test(value)) continue;
+    } else if (/^camera(?:InitialFps|(?:Acquisition|FirstFrame|Negotiation|Ready|Start)Ms)$/.test(field)) {
+      if (!/^\d{1,9}(?:\.\d{1,3})?$/.test(value)) continue;
+    } else if (field === 'failureReason' || field === 'mp4Attempt' || field === 'webmAttempt') {
       if (!MEDIA_PIPELINE_DIAGNOSTIC_CODES.some(code => code === value) && !['ok', 'not-needed', 'not-attempted'].includes(value)) continue;
     } else if (/^(?:source|output|target|storage)(?:SizeBytes|Width|Height|Fps|DurationMs|VideoBitrate|AudioBitrate|QuotaBytes|UsageBytes)$/.test(field)
       || /^(?:analysis|capability|conversionInit|conversion|(?:mp4|webm)Conversion(?:Init)?|outputCheck|preview|preparation|remux|localSave|draft|upload|publish|send)Ms$/.test(field)) {
@@ -89,6 +100,7 @@ export function formatVideoRecordingDiagnostic(report: VideoRecordingDiagnostic,
   const platform = report.device.telegramPlatform ?? report.device.platform ?? 'unknown';
   const header = [
     report.errorCode === 'MEDIA_PIPELINE_COMPLETED' || report.errorCode === 'MEDIA_PIPELINE_PREPARED'
+      || report.errorCode === 'CAMERA_PROFILE_READY'
       ? '✅ <b>Mezfit · Диагностика медиа</b>'
       : report.profile === 'voice' ? '🚨 <b>Mezfit · Ошибка голосового сообщения</b>'
       : report.profile === 'media' ? '🚨 <b>Mezfit · Ошибка медиа</b>'
@@ -174,7 +186,8 @@ async function deliverDiagnostic(
 ): Promise<Response> {
   const now = Date.now();
   const eventKey = actor + ':' + diagnostic.profile + ':' + diagnostic.errorCode + ':'
-    + (diagnostic.device.failureReason ?? '') + ':' + (diagnostic.device.hardwareAccelerationMode ?? '');
+    + (diagnostic.device.failureReason ?? '') + ':' + (diagnostic.device.hardwareAccelerationMode ?? '')
+    + (diagnostic.errorCode === 'CAMERA_PROFILE_READY' && diagnostic.device.cameraStartMs !== undefined ? ':start' : '');
   const previous = lastReportByActorAndEvent.get(eventKey);
   if (previous !== undefined && now - previous < MIN_INTERVAL_MS) {
     return Response.json({ ok: true }, { headers: { 'Cache-Control': 'no-store' } });

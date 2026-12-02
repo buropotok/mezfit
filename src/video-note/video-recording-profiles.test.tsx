@@ -30,6 +30,17 @@ class Recorder {
 }
 
 const settings = { width: 640, height: 480, frameRate: 24 };
+function attachedPreview(source: MediaStream | null, width: number, height: number) {
+  const video = document.createElement('video');
+  Object.defineProperties(video, {
+    srcObject: { value: source },
+    videoWidth: { value: width },
+    videoHeight: { value: height },
+    readyState: { value: 2 },
+  });
+  return video;
+}
+
 function camera() {
   const video = { kind: 'video', readyState: 'live', stop: vi.fn(), getSettings: () => settings };
   const audio = { kind: 'audio', readyState: 'live', stop: vi.fn() };
@@ -61,10 +72,18 @@ it.each([
   camera();
   const recorded = vi.fn();
   const { result } = renderHook(() => useVideoNoteRecorder(recorded, profile));
-  await act(async () => { await result.current.start(); });
+  if (profile === 'circle') {
+    await act(async () => { expect(await result.current.start()).toBe(true); });
+  } else {
+    await act(async () => { await result.current.start('user', true); });
+    const video = attachedPreview(result.current.stream, width, height);
+    await act(async () => { expect(await result.current.start('user', false, { video, profile })).toBe(true); });
+  }
 
-  expect(getUserMedia).toHaveBeenCalledWith({
-    video: { width: { ideal: width }, height: { ideal: height }, frameRate: { ideal: 30 }, facingMode: { ideal: 'user' } },
+  expect(getUserMedia).toHaveBeenCalledExactlyOnceWith({
+    video: profile === 'circle'
+      ? { width: { ideal: width }, height: { ideal: height }, frameRate: { ideal: 30 }, facingMode: { ideal: 'user' } }
+      : { facingMode: { ideal: 'user' } },
     audio: { echoCancellation: true, noiseSuppression: true },
   });
   expect(Recorder.latest.options).toEqual({ mimeType, videoBitsPerSecond: 1_000_000 });
@@ -101,7 +120,11 @@ it.each(['error', 'pagehide', 'hidden', 'unmount'] as const)(
     const { video, audio } = camera();
     const recorded = vi.fn();
     const { result, unmount } = renderHook(() => useVideoNoteRecorder(recorded, 'portrait'));
-    await act(async () => { await result.current.start(); });
+    await act(async () => { await result.current.start('user', true); });
+    const videoElement = attachedPreview(result.current.stream, 720, 1280);
+    await act(async () => {
+      expect(await result.current.start('user', false, { video: videoElement, profile: 'portrait' })).toBe(true);
+    });
     const visibility = event === 'hidden' ? vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden') : null;
     try {
       act(() => {

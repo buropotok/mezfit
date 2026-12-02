@@ -130,7 +130,8 @@ export function reportVideoRecordingFailure(
   try {
     const initData = getTelegramWebApp()?.initData ?? '';
     const mode = isVideoHardwareAccelerationMode(extra.hardwareAccelerationMode) ? extra.hardwareAccelerationMode : '';
-    const key = (expectedSubject ?? '') + ':' + profile + ':' + errorCode + ':' + (extra.failureReason ?? '') + ':' + mode;
+    const cameraStage = errorCode === 'CAMERA_PROFILE_READY' && extra.cameraStartMs !== undefined ? ':start' : '';
+    const key = (expectedSubject ?? '') + ':' + profile + ':' + errorCode + ':' + (extra.failureReason ?? '') + ':' + mode + cameraStage;
     const now = Date.now();
     const previous = lastReported.get(key);
     if (previous !== undefined && now - previous < MIN_REPEAT_MS) return;

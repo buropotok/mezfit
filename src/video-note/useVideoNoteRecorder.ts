@@ -2,8 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { withErrorCode } from '../../shared/app-error-codes';
 import { useVideoNoteCameraSession, type VideoNoteFacingMode } from './useVideoNoteCameraSession';
 
-import { recordingOptionsCandidates, usesSensorCameraDimensions, videoRecordingConstraints, VIDEO_RECORDING_PROFILES, type VideoRecordingProfile } from './video-recording-profile';
-import { hasCameraFrame, matchesCameraOrientation, waitForCameraFrame } from './camera-orientation';
+import { recordingOptionsCandidates, VIDEO_RECORDING_PROFILES, type VideoRecordingProfile } from './video-recording-profile';
+import { hasCameraFrame, matchesCameraOrientation } from './camera-orientation';
 import { getVideoRecordingFormatPreference } from './video-recording-format-preference';
 import { reportVideoRecordingFailure } from './video-recording-diagnostics';
 import type { VideoRecordingDiagnostic, VideoRecordingErrorCode } from '../../shared/video-recording-diagnostic';
@@ -50,7 +50,7 @@ export function useVideoNoteRecorder(onRecorded?: (clip: VideoNoteRecording) => 
   const onRecordedRef = useRef(onRecorded);
   onRecordedRef.current = onRecorded;
   const camera = useVideoNoteCameraSession(profile, session);
-  const { acquire, liveStream, release: releaseCamera, discard: discardCamera } = camera;
+  const { acquire, liveStream, prepare, release: releaseCamera, discard: discardCamera } = camera;
   const [status, setStatus] = useState<VideoNoteRecorderStatus>('idle');
   const [recordingError, setError] = useState<string | typeof UNSUPPORTED_AVC>('');
   const [stream, setStream] = useState<MediaStream | null>(null);
@@ -68,12 +68,17 @@ export function useVideoNoteRecorder(onRecorded?: (clip: VideoNoteRecording) => 
   const cameraSettingsRef = useRef<MediaTrackSettings>({});
   const failedMimeTypesRef = useRef(new Set<string>());
   const previewAbortRef = useRef<AbortController | null>(null);
+  const readyPreviewRef = useRef<{
+    video: HTMLVideoElement; stream: MediaStream; orientation: 'portrait' | 'landscape';
+    width: number; height: number;
+  } | null>(null);
 
   const reportFailure = useCallback((
     code: VideoRecordingErrorCode, extra: VideoRecordingDiagnostic['device'] = {},
+    diagnosticProfile: VideoRecordingProfile = profile,
   ) => {
     const settings = cameraSettingsRef.current;
-    reportVideoRecordingFailure(code, profile, {
+    reportVideoRecordingFailure(code, diagnosticProfile, {
       cameraWidth: settings.width === undefined ? undefined : String(settings.width),
       cameraHeight: settings.height === undefined ? undefined : String(settings.height),
       cameraFrameRate: settings.frameRate === undefined ? undefined : String(settings.frameRate),
@@ -95,8 +100,14 @@ export function useVideoNoteRecorder(onRecorded?: (clip: VideoNoteRecording) => 
 
   const cancel = useCallback(() => {
     epochRef.current += 1;
-    previewAbortRef.current?.abort();
-    previewAbortRef.current = null;
+    readyPreviewRef.current = null;
+    if (previewAbortRef.current) {
+      previewAbortRef.current.abort();
+      previewAbortRef.current = null;
+      // Never park a camera while acquisition or applyConstraints still owns it.
+      discardCamera();
+      if (mountedRef.current) setStream(null);
+    }
     clearTimers();
     const recorder = recorderRef.current;
     recorderRef.current = null;
@@ -113,7 +124,7 @@ export function useVideoNoteRecorder(onRecorded?: (clip: VideoNoteRecording) => 
     resolveStopRef.current?.(null);
     resolveStopRef.current = null;
     updateStatus('idle');
-  }, [clearTimers, updateStatus]);
+  }, [clearTimers, discardCamera, updateStatus]);
 
   const release = useCallback(() => {
     cancel();
@@ -169,13 +180,25 @@ export function useVideoNoteRecorder(onRecorded?: (clip: VideoNoteRecording) => 
     const epoch = ++epochRef.current;
     setError('');
     updateStatus('requesting');
-    let source = liveStream(facing, cameraOptions?.requireFacing);
+    const started = performance.now();
+    const ordinary = profile !== 'circle';
+    const requireFacing = cameraOptions?.requireFacing ?? false;
+    const previewAbort = ordinary ? new AbortController() : null;
+    previewAbortRef.current = previewAbort;
+    const current = () => mountedRef.current && epoch === epochRef.current && !previewAbort?.signal.aborted;
+    const metrics: VideoRecordingDiagnostic['device'] = ordinary ? { cameraRequestedFacing: facing } : {};
+    const finishPreparation = () => { if (previewAbortRef.current === previewAbort) previewAbortRef.current = null; };
+    let source = liveStream(facing, requireFacing);
     if (!source) {
       setStream(null);
-      try { source = await acquire(facing, cameraOptions?.requireFacing); }
+      cameraSettingsRef.current = {};
+      try { source = await acquire(facing, requireFacing, metrics); }
       catch (cause) {
-        if (mountedRef.current && epoch === epochRef.current) {
-          reportFailure('CAMERA_ACCESS_FAILED', { errorName: cause instanceof DOMException ? cause.name : 'unknown' });
+        if (current()) {
+          finishPreparation();
+          reportFailure('CAMERA_ACCESS_FAILED', {
+            ...metrics, errorName: cause instanceof DOMException ? cause.name : 'unknown',
+          }, cameraOptions?.profile ?? profile);
           setError(withErrorCode(cameraError(cause), 'CAMERA_ACCESS_FAILED'));
           updateStatus('error');
         }
@@ -185,87 +208,105 @@ export function useVideoNoteRecorder(onRecorded?: (clip: VideoNoteRecording) => 
     // The first permission prompt can outlive the original pointer gesture.
     // Keep an acquired live session, but never record for a released gesture.
     if (!source) {
-      if (mountedRef.current && epoch === epochRef.current) {
-        reportFailure('CAMERA_INTERRUPTED');
+      if (current()) {
+        finishPreparation();
+        reportFailure('CAMERA_INTERRUPTED', metrics);
         setError(withErrorCode('Получение камеры было прервано. Включите её повторно.', 'CAMERA_INTERRUPTED'));
         updateStatus('error');
       }
       return false;
     }
     if (!mountedRef.current || epoch !== epochRef.current) {
-      source.getTracks().forEach(track => { track.enabled = false; });
+      if (!ordinary) source.getTracks().forEach(track => { track.enabled = false; });
       return false;
     }
     cameraSettingsRef.current = source.getVideoTracks()[0]?.getSettings?.() ?? {};
     setStream(source);
-    if (permissionOnly && !cameraOptions?.profile) {
-      source.getTracks().forEach(track => { track.enabled = profile !== 'circle' && track.kind === 'video'; });
+    const video = cameraOptions?.video;
+    if (permissionOnly && !video) {
+      source.getTracks().forEach(track => { track.enabled = ordinary && track.kind === 'video'; });
+      finishPreparation();
       updateStatus('idle');
       return false;
     }
-    if (cameraOptions?.profile) {
-      const { video, profile: orientationProfile } = cameraOptions;
-      const previewAbort = new AbortController();
-      previewAbortRef.current = previewAbort;
-      const current = () => mountedRef.current && epoch === epochRef.current && !previewAbort.signal.aborted;
+    if (ordinary && previewAbort) {
+      const orientation = cameraOptions?.profile ?? profile;
+      const { width, height } = VIDEO_RECORDING_PROFILES[orientation];
+      metrics.cameraRequestedSize = `${width}x${height}`;
+      metrics.cameraAcquisition ??= 'reused';
       source.getVideoTracks().forEach(track => { track.enabled = true; });
-      // Keep the warm-camera path synchronous if it already has a decoded frame.
-      const hasCurrentFrame = video && typeof video.requestVideoFrameCallback !== 'function' && hasCameraFrame(video, source);
-      const frameReady = video && (hasCurrentFrame || await waitForCameraFrame(video, previewAbort.signal, undefined, source));
+
+      const ready = readyPreviewRef.current;
+      const warm = video && ready?.video === video && ready.stream === source && ready.orientation === orientation
+        && ready.width === video.videoWidth && ready.height === video.videoHeight && hasCameraFrame(video, source);
+      let result = warm ? 'ready' : video
+        ? await prepare(video, source, orientation, previewAbort, metrics, true)
+        : 'preview';
+
+      if (result === 'reopen' && current() && video) {
+        readyPreviewRef.current = null;
+        discardCamera();
+        setStream(null);
+        metrics.cameraRecovery = metrics.cameraFallbackResult;
+        const acquisitionMs = Number(metrics.cameraAcquisitionMs ?? 0);
+        try {
+          const replacement = await acquire(facing, requireFacing, metrics);
+          if (!current()) return false;
+          if (replacement) {
+            source = replacement;
+            source.getVideoTracks().forEach(track => { track.enabled = true; });
+            setStream(source);
+            result = await prepare(video, source, orientation, previewAbort, metrics, false);
+          } else {
+            result = 'preview';
+          }
+        } catch (cause) {
+          if (!current()) return false;
+          finishPreparation();
+          reportFailure('CAMERA_ACCESS_FAILED', {
+            ...metrics, errorName: cause instanceof DOMException ? cause.name : 'unknown',
+          }, cameraOptions?.profile ?? profile);
+          setError(withErrorCode(cameraError(cause), 'CAMERA_ACCESS_FAILED'));
+          updateStatus('error');
+          return false;
+        }
+        metrics.cameraAcquisitionMs = String(acquisitionMs + Number(metrics.cameraAcquisitionMs ?? 0));
+      }
+
       if (!current()) return false;
+      finishPreparation();
       cameraSettingsRef.current = source.getVideoTracks()[0]?.getSettings?.() ?? {};
-      if (!video || !frameReady) {
-        previewAbortRef.current = null;
-        reportFailure('CAMERA_PREVIEW_NOT_READY');
+      metrics.cameraFacingMode = cameraSettingsRef.current.facingMode === 'user' ||
+        cameraSettingsRef.current.facingMode === 'environment' ? cameraSettingsRef.current.facingMode : 'unknown';
+      metrics.cameraPreviewSize = video ? `${video.videoWidth}x${video.videoHeight}` : undefined;
+      metrics.cameraReadyMs = String(Math.round(performance.now() - started));
+
+      if (!video || result === 'preview' || !hasCameraFrame(video, source) || liveStream(facing, requireFacing) !== source) {
+        readyPreviewRef.current = null;
+        reportFailure('CAMERA_PREVIEW_NOT_READY', metrics, orientation);
         discardCamera();
         setStream(null);
         setError(withErrorCode('Камера не передала изображение. Включите её повторно.', 'CAMERA_PREVIEW_NOT_READY'));
         updateStatus('error');
         return false;
       }
-      const track = source.getVideoTracks()[0];
-      const sensorDimensions = usesSensorCameraDimensions();
-      const rearVideo = session && facing === 'environment' && cameraSettingsRef.current.facingMode !== 'user';
-      if (!matchesCameraOrientation(video, orientationProfile) && typeof track?.applyConstraints === 'function'
-        && (rearVideo || (!sensorDimensions && profile === 'portrait'))) {
-        const fallbackProfile = sensorDimensions || !rearVideo || orientationProfile === 'portrait' ? 'landscape' : 'portrait';
-        const { width, height } = VIDEO_RECORDING_PROFILES[fallbackProfile];
-        let fallbackResult = 'orientation-mismatch';
-        let errorName: string | undefined;
-        try {
-          // Recover the native frame when the rear camera's HD scaling picked the wrong orientation.
-          const constraints = rearVideo ? videoRecordingConstraints(fallbackProfile)
-            : { width: { ideal: width }, height: { ideal: height }, frameRate: { ideal: 30 } };
-          await track.applyConstraints(constraints);
-          if (!current()) return false;
-          const matched = await waitForCameraFrame(video, previewAbort.signal, orientationProfile, source);
-          fallbackResult = matched ? 'success' : 'orientation-mismatch';
-        } catch (cause) {
-          fallbackResult = 'constraints-failed';
-          errorName = cause instanceof DOMException ? cause.name : 'unknown';
-        }
-        if (!current()) return false;
-        cameraSettingsRef.current = track.getSettings?.() ?? {};
-        reportFailure('CAMERA_ORIENTATION_FALLBACK', {
-          cameraRequestedSize: `${width}x${height}`,
-          cameraPreviewSize: `${video.videoWidth}x${video.videoHeight}`,
-          cameraFallbackResult: fallbackResult, errorName,
-        });
-      }
-      previewAbortRef.current = null;
-      if (!hasCameraFrame(video, source) || !matchesCameraOrientation(video, orientationProfile)) {
-        const orientation = orientationProfile === 'portrait' ? 'вертикальный' : 'горизонтальный';
-        reportFailure('CAMERA_ORIENTATION', {
-          cameraPreviewSize: `${video.videoWidth}x${video.videoHeight}`,
-        });
-        setError(withErrorCode(`Камера Telegram не отдаёт ${orientation} кадр. Можно выбрать готовое видео из галереи.`, 'CAMERA_ORIENTATION'));
+      if (result !== 'ready' || !matchesCameraOrientation(video, orientation)) {
+        const direction = orientation === 'portrait' ? 'вертикальный' : 'горизонтальный';
+        readyPreviewRef.current = null;
+        reportFailure('CAMERA_ORIENTATION', metrics, orientation);
+        setError(withErrorCode(`Камера Telegram не отдаёт ${direction} кадр. Можно выбрать готовое видео из галереи.`, 'CAMERA_ORIENTATION'));
         updateStatus('error');
         return false;
       }
-    }
-    if (permissionOnly) {
-      updateStatus('idle');
-      return false;
+      readyPreviewRef.current = { video, stream: source, orientation, width: video.videoWidth, height: video.videoHeight };
+      if (permissionOnly) {
+        if (!warm) reportFailure('CAMERA_PROFILE_READY', {
+          ...metrics, cameraWidth: String(cameraSettingsRef.current.width ?? video.videoWidth),
+          cameraHeight: String(cameraSettingsRef.current.height ?? video.videoHeight),
+        }, orientation);
+        updateStatus('idle');
+        return false;
+      }
     }
     source.getTracks().forEach(track => { track.enabled = true; });
     recordingStreamRef.current = source;
@@ -310,6 +351,9 @@ export function useVideoNoteRecorder(onRecorded?: (clip: VideoNoteRecording) => 
         selectedFormat: options.mimeType,
         preferredFormat: preference,
       });
+      if (ordinary) reportFailure('CAMERA_PROFILE_READY', {
+        ...metrics, cameraStartMs: String(Math.round(performance.now() - started)),
+      }, cameraOptions?.profile ?? profile);
       const activeRecorder = recorder;
       const settings = source.getVideoTracks()[0]?.getSettings?.() ?? {};
       const chunks: Blob[] = [];
@@ -420,7 +464,7 @@ export function useVideoNoteRecorder(onRecorded?: (clip: VideoNoteRecording) => 
       updateStatus('error');
       return false;
     }
-  }, [acquire, clearTimers, discardCamera, liveStream, maxDurationMs, profile, release, reportFailure, session, stop, updateStatus]);
+  }, [acquire, clearTimers, discardCamera, liveStream, maxDurationMs, prepare, profile, release, reportFailure, stop, updateStatus]);
 
   useEffect(() => {
     mountedRef.current = true;

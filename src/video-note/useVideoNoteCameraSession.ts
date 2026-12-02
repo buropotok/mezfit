@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useRef } from 'react';
 
 import { acquireSessionCamera, discardSessionCamera, hasCameraSessionAccess, hasSessionCamera, matchesCameraFacing, ownsSessionCamera, parkSessionCamera } from './sessionCamera';
-import { videoRecordingConstraints, type VideoRecordingProfile } from './video-recording-profile';
+import type { VideoRecordingProfile } from './video-recording-profile';
+import type { VideoRecordingDiagnostic } from '../../shared/video-recording-diagnostic';
+import { requestCircleCamera, requestOrdinaryCamera } from './camera-acquisition';
+import { prepareCameraProfile } from './camera-orientation';
 
 export type VideoNoteFacingMode = 'user' | 'environment';
 
@@ -16,6 +19,9 @@ export function useVideoNoteCameraSession(profile: VideoRecordingProfile = 'circ
   const facingRef = useRef<VideoNoteFacingMode | null>(null);
   const requestIdRef = useRef(0);
   const mountedRef = useRef(false);
+  const localRequest = useRef<Promise<MediaStream> | null>(null);
+  const knownDevices = useRef(new Map<VideoNoteFacingMode, string>());
+  const preparing = useRef<AbortController | null>(null);
 
   const liveStream = useCallback((facing?: VideoNoteFacingMode, requireFacing = false): MediaStream | null => {
     const stream = streamRef.current;
@@ -32,8 +38,15 @@ export function useVideoNoteCameraSession(profile: VideoRecordingProfile = 'circ
     const stream = streamRef.current;
     streamRef.current = null;
     facingRef.current = null;
-    if (session) parkSessionCamera(token.current);
-    else stream?.getTracks().forEach((track) => track.stop());
+    const operation = preparing.current;
+    preparing.current = null;
+    operation?.abort();
+    if (session) {
+      if (operation) discardSessionCamera(token.current);
+      else parkSessionCamera(token.current);
+    } else {
+      stream?.getTracks().forEach(track => track.stop());
+    }
   }, [session]);
 
   const discard = useCallback(() => {
@@ -41,20 +54,29 @@ export function useVideoNoteCameraSession(profile: VideoRecordingProfile = 'circ
     release();
   }, [release, session]);
 
-  const acquire = useCallback(async (facing: VideoNoteFacingMode, requireFacing = false): Promise<MediaStream | null> => {
+  const acquire = useCallback(async (
+    facing: VideoNoteFacingMode, requireFacing = false, metrics: VideoRecordingDiagnostic['device'] = {},
+  ): Promise<MediaStream | null> => {
     const existing = liveStream(facing, requireFacing);
     if (existing) return existing;
 
     // When a stream is dead or the camera changes, dispose it before reacquiring.
     release();
     const requestId = ++requestIdRef.current;
-    const stream = session ? await acquireSessionCamera(token.current, facing, profile, requireFacing)
-      : await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: requireFacing ? { exact: facing } : { ideal: facing }, ...videoRecordingConstraints(profile) },
-      audio: { echoCancellation: true, noiseSuppression: true },
-    });
+    const current = () => mountedRef.current && requestId === requestIdRef.current;
+    const acquireOrdinaryLocal = async () => {
+      if (localRequest.current) await localRequest.current.catch(() => undefined);
+      if (!current()) return null;
+      const request = requestOrdinaryCamera(facing, requireFacing, knownDevices.current, current, metrics);
+      localRequest.current = request;
+      try { return await request; }
+      finally { if (localRequest.current === request) localRequest.current = null; }
+    };
+    const stream = session ? await acquireSessionCamera(token.current, facing, profile, requireFacing, metrics)
+      : profile === 'circle' ? await requestCircleCamera(facing, requireFacing)
+        : await acquireOrdinaryLocal();
     if (!stream) return null;
-    if (!mountedRef.current || requestId !== requestIdRef.current) {
+    if (!current()) {
       if (!session) stream.getTracks().forEach((track) => track.stop());
       return null;
     }
@@ -68,18 +90,35 @@ export function useVideoNoteCameraSession(profile: VideoRecordingProfile = 'circ
     return stream;
   }, [liveStream, profile, release, session]);
 
+  const prepare = useCallback(async (
+    video: HTMLVideoElement, stream: MediaStream, orientation: 'portrait' | 'landscape',
+    operation: AbortController, metrics: VideoRecordingDiagnostic['device'], allowNegotiation: boolean,
+  ) => {
+    if (preparing.current || operation.signal.aborted || liveStream() !== stream) return 'interrupted';
+    preparing.current = operation;
+    try {
+      return await prepareCameraProfile(video, stream, orientation, operation.signal, metrics, allowNegotiation);
+    } finally {
+      if (preparing.current === operation) preparing.current = null;
+    }
+  }, [liveStream]);
+
   useEffect(() => {
     mountedRef.current = true;
     // pagehide covers full Mini App navigation/closure in WebViews that keep React mounted.
-    window.addEventListener('pagehide', release);
+    const onPageExit = () => {
+      knownDevices.current.clear();
+      release();
+    };
+    window.addEventListener('pagehide', onPageExit);
     return () => {
       mountedRef.current = false;
-      window.removeEventListener('pagehide', release);
-      release();
+      window.removeEventListener('pagehide', onPageExit);
+      onPageExit();
     };
   }, [release]);
 
-  return { acquire, liveStream, release, discard,
+  return { acquire, liveStream, prepare, release, discard,
     hasStream: (facing: VideoNoteFacingMode, includeOtherProfiles = false) => liveStream(facing) !== null
       || (session && (includeOtherProfiles ? hasCameraSessionAccess() : hasSessionCamera(facing, profile))) };
 }

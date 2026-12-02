@@ -75,7 +75,7 @@ export type MediaPipelineDiagnosticCode = typeof MEDIA_PIPELINE_DIAGNOSTIC_CODES
 export const VIDEO_RECORDING_ERROR_CODES = [
   'UNSUPPORTED_MP4_AVC', 'MEDIA_API_UNAVAILABLE', 'CAMERA_ACCESS_FAILED',
   'CAMERA_INTERRUPTED', 'CAMERA_PREVIEW_NOT_READY', 'CAMERA_ORIENTATION',
-  'CAMERA_ORIENTATION_FALLBACK',
+  'CAMERA_ORIENTATION_FALLBACK', 'CAMERA_PROFILE_READY',
   'RECORDER_START_FAILED', 'RECORDER_RUNTIME_FAILED', 'RECORDER_STOP_FAILED',
   'RECORDER_INTERRUPTED', 'RECORDING_EMPTY', 'RECORDED_FORMAT_INVALID',
   'RECORDER_MIME_ATTEMPT_FAILED',
@@ -114,6 +114,9 @@ export const VIDEO_RECORDING_DEVICE_FIELDS = [
   'mediaNetworkState', 'mediaUploadStage', 'mediaUploadStatus',
   'cameraWidth', 'cameraHeight', 'cameraFrameRate', 'cameraFacingMode',
   'cameraRequestedSize', 'cameraPreviewSize', 'cameraFallbackResult',
+  'cameraRequestedFacing', 'cameraAcquisition', 'cameraRecovery',
+  'cameraInitialSize', 'cameraInitialFps',
+  'cameraAcquisitionMs', 'cameraFirstFrameMs', 'cameraNegotiationMs', 'cameraReadyMs', 'cameraStartMs',
 ] as const;
 
 export type VideoHardwareAccelerationMode = 'no-preference' | 'prefer-hardware';
