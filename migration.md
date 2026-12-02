@@ -106,7 +106,7 @@ https://github.com/buropotok/mezfit/actions/runs/44094545908
 | R2 JSON result write/readback для processor | **Done для v1, SHA-256/readback подтверждены** |
 | `MIGRATION_PROCESSOR_SMOKE_OK` | **Получен в независимом run 44156101755** |
 | MIG-03 Adapter Engine / registry / два synthetic adapters | **Merged/deployed; fixture и nested cloud smoke passed** |
-| AI Discovery / AI Adapter Builder | **Planned, только типизированная граница кандидатов** |
+| AI Discovery / AI Adapter Builder | **MIG-06**, ограниченный JSON, кандидаты и ручной OpenAI smoke |
 | Чтение реального Gym Keeper `.dbi` | **Формат не подтверждён** |
 | Импорт Program / Diary JSON | **Схема образца не подтверждена** |
 | Нормализация в модель Mezfit | **Будущий этап** |
@@ -514,14 +514,15 @@ Amount — safe integer, peerId — null или ссылка на item в люб
 нарушенные связи, codec mutation и общий Workflow path. Synthetic payload
 не свидетельствует о поддержке Gym Keeper.
 
-### 7.7. Будущие AI Discovery / AI Adapter Builder
+### 7.7. MIG-06: AI Discovery / AI Adapter Builder
 
-При unsupported вызывающий слой позднее сможет сформировать
-`AdapterDiscoveryRequest` с причиной, размером/хешем и текущими manifests.
-Исследовательский слой отдельно получает согласованный обезличенный образец,
-происхождение и версию источника. Runtime не отправляет байты автоматически.
-`AdapterCandidate` содержит unverified specification, proposed ID/version
-и hashes фикстур; у кандидата нет runtime методов.
+[`migration/ai-discovery`](docs/architecture/migration-ai-discovery.md) — отдельный
+серверный модуль для небольших JSON-образцов. Он различает неизвестный формат
+и несовместимую версию, готовит типизированное описание структуры и проверяет
+согласие перед обращением к провайдеру. Ответ проходит проверку схемы и
+независимых синтетических фикстур. Кандидат имеет статус `unverified`
+и не содержит исполняемых методов. OpenAI подключён для ручной
+проверки на синтетическом образце из GitHub Actions.
 
 ~~~text
 Unknown format
@@ -537,9 +538,9 @@ unknown input, несовместимые версии, malformed/schema/referen
 безопасности, происхождения и допустимости данных, затем обычные CI и
 cloud acceptance. Декларативные mappings предпочтительны там, где достаточны.
 Бинарный формат может потребовать отдельно проверенного decoder.
-LLM provider, стоимость, API-доступ и среда исполнения остаются отдельными
-решениями. В MIG-03 реализованы только типы границы; AI API, исполнение
-suggestions и автоматическое продвижение кандидата не подключены.
+Для пользовательских экспортов отдельно согласуются стоимость,
+политика данных и среда исполнения. Доступен тестовый провайдер без сети. Допуск реализации в реестр
+остаётся отдельным изменением после ревью.
 
 ## 8. Логирование и операционная наблюдаемость — обязательный контракт
 
@@ -634,7 +635,7 @@ suggestions и автоматическое продвижение кандид�
 | **Бизнес-план импорта (MIG-05)** | **Dry-run реализован** | [MezfitImportPlan v1](docs/architecture/migration-import-plan-contract.md) с отбором тренировок по периоду, зависимостями, PLAN/FACT и отчётом | Предпросмотр, проверка контракта и fixtures; отдельные этапы для подтверждения, публикации, временных клиентов и сверки упражнений |
 | **3. Доказать реальные форматы** | Planned, независимо от MIG-03 | Обезличенные samples, magic/schema, versioned compatibility matrix, фикстуры | Экспорт из реального Gym Keeper |
 | **4. Адаптеры реальных источников, начиная с Gym Keeper** | Planned | Decoders по подтверждённым format/version и независимым samples | MIG-03 и этап 3 |
-| **AI Discovery / Adapter Builder** | Planned | Исследование неизвестного формата, candidate → validation gate → reviewed registry | Решение по AI API/стоимости/приватности и образцы |
+| **AI Discovery / Adapter Builder** | MIG-06, синтетический smoke | Исследование ограниченного JSON, проверка кандидата, подготовка к ручному допуску | Статус живого smoke и политика пользовательских экспортов |
 | **5. Канонизация и preview** | Planned | Модель Mezfit, стабильная ID mapping, PLAN/FACT, date/units, warnings/loss report, pre-import diff | Подтверждённая структура, доменные контракты |
 | **6. Авторизованная публикация** | Planned, требует продуктового решения | Ограниченный import service, realm authorization, idempotent commit, rollback/recovery | Согласование способа записи в Dexie Cloud/ACL |
 | **7. Пользовательский UX** | Planned | Выбор источника/цели, загрузка, прогресс, предпросмотр, подтверждение, статус/ошибки | Этапы 4–6, auth integration |
@@ -1073,7 +1074,9 @@ Dexie admin write из одного только этого документа.
 
 ### 15.10. AI Discovery, Builder, CI и версия адаптера
 
-**Целевой AI flow** (обсуждение 13:13, **не реализован**):
+**Целевой AI flow** (обсуждение 13:13). MIG-06 реализует ограниченную инспекцию,
+проверку согласия и подготовку кандидата в изолированном модуле. Схема ниже
+описывает дальнейшую интеграцию, включая отдельный допуск адаптера.
 
 ~~~text
 Unknown file → bounded detection → поиск совместимой reviewed версии
