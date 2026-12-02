@@ -148,47 +148,53 @@ interface DiscussionMoveActions {
   disabled: boolean;
 }
 
-export function DiscussionMoveMenu({ title, free, actions, onMove, onDelete }: {
+export function DiscussionMoveMenu({ title, free, actions, onMove, onDelete, entityAction }: {
   title: string;
   free: boolean;
-  actions: DiscussionMoveActions;
-  onMove: (category: AssignableDiscussionCategory | null) => void;
+  actions?: DiscussionMoveActions;
+  onMove?: (category: AssignableDiscussionCategory | null) => void;
   onDelete?: () => void;
+  entityAction?: { label: string; onSelect: () => void };
 }) {
   const trigger = useRef<HTMLButtonElement>(null);
   const [menu, setMenu] = useState<'closed' | 'open' | 'closing'>('closed');
-  const deleteRequested = useRef(false);
-  const deleteAction = useRef<(() => void) | undefined>(undefined);
+  const requestedAction = useRef<'delete' | 'entity' | null>(null);
+  const deferredActions = useRef<{ delete?: () => void; entity?: () => void }>({});
+  const canMove = Boolean(actions && !actions.disabled);
   useLayoutEffect(() => {
-    deleteAction.current = actions.disabled ? undefined : onDelete;
-    return () => { deleteAction.current = undefined; };
-  }, [actions.disabled, onDelete]);
+    deferredActions.current = { delete: canMove ? onDelete : undefined, entity: entityAction?.onSelect };
+    return () => { deferredActions.current = {}; };
+  }, [canMove, onDelete, entityAction]);
   const onPresentationChange = useCallback((presented: boolean) => {
     if (presented) return;
     setMenu(current => current === 'closing' ? 'closed' : current);
-    if (deleteRequested.current) {
-      deleteRequested.current = false;
-      deleteAction.current?.();
-    }
+    const action = requestedAction.current;
+    requestedAction.current = null;
+    // Finish the popover presentation before replacing the inbox surface.
+    if (action) deferredActions.current[action]?.();
   }, []);
-  const label = `Переместить в категорию: ${title}`;
-  const button = <IconButton size="compact" ref={trigger} icon="dots-vertical" label={label} disabled={actions.disabled}
+  const label = entityAction ? `Действия обсуждения: ${title}` : `Переместить в категорию: ${title}`;
+  const button = <IconButton size="compact" ref={trigger} icon="dots-vertical" label={label} disabled={!entityAction && !canMove}
     aria-haspopup="menu" aria-expanded={menu === 'open'} onClick={menu === 'closed' ? () => setMenu('open') : undefined} />;
   // A closed thread row needs only its trigger. Mount the popover's
   // measurement and canvas work on demand and retain its closing presentation.
   if (menu === 'closed') return button;
   const items: LiquidPopoverItem[] = [
-    {
-      id: 'clear', label: 'Без категории', icon: 'folder-outline',
-      onSelect: () => onMove(null),
-    },
-    ...(['training', 'nutrition', 'personal'] as const).map(category => ({
-      id: category, label: DISCUSSION_SYSTEM_CATEGORIES[category], icon: 'folder-outline' as const, onSelect: () => onMove(category),
-    })),
-    ...actions.categories.map(({ id, name }) => ({ id, label: name, icon: 'folder-outline' as const, onSelect: () => onMove({ kind: 'custom', id }) })),
-    ...(free && onDelete ? [{ id: 'delete-chat', label: 'Удалить чат', icon: 'trash-outline' as const,
-      iconColor: 'var(--ui-color-danger, #ff6b6b)', dividerBefore: true,
-      onSelect: () => { deleteRequested.current = true; } }] : []),
+    ...(entityAction ? [{ id: 'open-entity', label: entityAction.label, icon: 'login-2' as const,
+      onSelect: () => { requestedAction.current = 'entity'; } }] : []),
+    ...(actions ? [
+      { id: 'clear', label: 'Без категории', icon: 'folder-outline' as const, disabled: !canMove,
+        dividerBefore: Boolean(entityAction), onSelect: () => onMove?.(null) },
+      ...(['training', 'nutrition', 'personal'] as const).map(category => ({
+        id: category, label: DISCUSSION_SYSTEM_CATEGORIES[category], icon: 'folder-outline' as const,
+        disabled: !canMove, onSelect: () => onMove?.(category),
+      })),
+      ...actions.categories.map(({ id, name }) => ({ id, label: name, icon: 'folder-outline' as const,
+        disabled: !canMove, onSelect: () => onMove?.({ kind: 'custom', id }) })),
+      ...(free && onDelete ? [{ id: 'delete-chat', label: 'Удалить чат', icon: 'trash-outline' as const,
+        iconColor: 'var(--ui-color-danger, #ff6b6b)', dividerBefore: true, disabled: !canMove,
+        onSelect: () => { requestedAction.current = 'delete'; } }] : []),
+    ] : []),
   ];
   return <LiquidPopover isOpen={menu === 'open'} onOpenChange={open => setMenu(open ? 'open' : 'closing')}
     onPresentationChange={onPresentationChange} triggerRef={trigger} label={label} trigger={button} items={items}

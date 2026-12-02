@@ -10,6 +10,8 @@ import type { DiscussionInboxRow } from './DiscussionsProvider';
 import type { DiscussionThread } from '../data/cloud/discussion-contracts';
 import type { DiscussionOrganizationSnapshot } from '../data/cloud/discussion-organization';
 import type { LiquidGlassTextOnlyProps } from '../ui/LiquidGlassTextOnly';
+import type { LiquidPopoverProps } from '../ui';
+import { DiscussionAvatarFlightContext, discussionAvatarFlightKey } from '../navigation/DiscussionAvatarFlightContext';
 import { thread, message } from './discussion-fixture.test-support';
 
 const state = vi.hoisted(() => ({ db: {}, rows: [] as DiscussionInboxRow[], ensure: vi.fn(), getThread: vi.fn(), cloudStatus: 'ready', syncStatus: 'local' }));
@@ -50,7 +52,12 @@ vi.mock('../ui/LiquidGlassTextOnly', () => ({
 vi.mock('../navigation/NavigationSurfaceContext', () => ({ useNavigationSurfaceContext: () => null }));
 vi.mock('../data/cloud/CloudConnectionsProvider', () => ({ useCloudConnections: () => ({ db: state.db, actorUserId: 'tg:11',
   clients: [peer('pair', 'Анна'), peer('other-pair', 'Ольга')], status: state.cloudStatus, syncStatus: state.syncStatus }) }));
-vi.mock('../contacts/CloudContactAvatar', () => ({ CloudContactAvatar: ({ contact }: { contact: { displayName: string } }) => <span>{contact.displayName}</span> }));
+vi.mock('../contacts/CloudContactAvatar', () => ({ CloudContactAvatar: ({ contact, onSourceChange }: {
+  contact: { displayName: string }; onSourceChange?: (src: string) => void;
+}) => {
+  useEffect(() => { onSourceChange?.('test-avatar:' + contact.displayName); }, [contact.displayName, onSourceChange]);
+  return <span>{contact.displayName}</span>;
+} }));
 vi.mock('../data/cloud/discussions', () => ({ DiscussionRepository: class { ensureEntityThread = state.ensure; getThread = state.getThread; } }));
 vi.mock('./DiscussionSheet', () => ({ DiscussionSheet: ({ threadId, onClose, onNavigationContextChange }: {
   threadId: string; onClose: () => void; onNavigationContextChange: (value: NavigationContext | null) => void;
@@ -65,6 +72,16 @@ vi.mock('../ui', async importOriginal => {
   return { ...actual,
     MezfitBottomSheet: ({ opened, children }: { opened: boolean; children: import('react').ReactNode }) => opened ? <div>{children}</div> : null,
     GlassSurface: ({ children }: { children: import('react').ReactNode }) => <div>{children}</div>,
+    // Exercise the product menu contract without WebView-specific canvas motion.
+    LiquidPopover: ({ isOpen, onOpenChange, onPresentationChange, items, label, trigger }: LiquidPopoverProps) => {
+      useEffect(() => { onPresentationChange?.(isOpen); }, [isOpen, onPresentationChange]);
+      return <>
+        <button aria-label={label} disabled={trigger.props.disabled} onClick={() => onOpenChange(!isOpen)} />
+        {isOpen ? <div role="menu" aria-label={label}>{items?.map(item =>
+          <button key={item.id} role="menuitem" disabled={item.disabled} data-icon={item.icon}
+            onClick={() => { item.onSelect?.(); onOpenChange(false); }}>{item.label}</button>)}</div> : null}
+      </>;
+    },
     DatePicker: ({ opened, onChange }: { opened: boolean; onChange: (value: string) => void }) => opened
     ? <button onClick={() => onChange('2026-11-07')}>Выбрать 7 ноября</button> : null };
 });
@@ -78,6 +95,12 @@ function row(id: string, realmId = 'pair', instant = new Date(2026, 10, 7, 10).t
 }
 function expandClient(name: string) {
   fireEvent.click(screen.getByRole('button', { name: `Обсуждения клиента: ${name}` }));
+}
+function openGroupEntity(title: string, label: string) {
+  fireEvent.click(screen.getByRole('button', { name: 'Действия обсуждения: ' + title }));
+  const action = within(screen.getByRole('menu', { name: 'Действия обсуждения: ' + title })).getByRole('menuitem', { name: label });
+  expect(action.getAttribute('data-icon')).toBe('login-2');
+  fireEvent.click(action);
 }
 function anchoredRow(id: string, anchor: DiscussionAnchor, realmId = 'pair', instant?: string): DiscussionInboxRow {
   const item = row(id, realmId, instant);
@@ -200,7 +223,8 @@ describe('COMM-08 shared inbox surfaces', () => {
     expandClient('Анна');
     expect(screen.queryByRole('button', { name: 'Обсуждения клиента: Ольга' })).toBeNull();
     expect(screen.queryByText('Контекст other')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'К программе: Контекст first' }));
+    expect(screen.queryByRole('button', { name: 'К программе: Контекст first' })).toBeNull();
+    openGroupEntity('Контекст first', 'К программе');
     fireEvent.click(screen.getByText('Назад в список'));
     expect(screen.queryByRole('button', { name: 'Обсуждения клиента: Ольга' })).toBeNull();
     expect(screen.queryByText('Контекст other')).toBeNull();
@@ -244,9 +268,10 @@ describe('COMM-08 shared inbox surfaces', () => {
     expect(screen.getAllByRole('button', { name: /^Тренировка:/ })).toHaveLength(1);
     expect(screen.queryByText('Контекст empty')).toBeNull();
     fireEvent.click(group);
-    expect(screen.getByRole('button', { name: 'К упражнению: Контекст exercise-a' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Действия обсуждения: Контекст exercise-a' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'К упражнению: Контекст exercise-a' })).toBeNull();
     expect(screen.queryByText('Контекст other-workout')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'К подходу: Контекст set-a' }));
+    openGroupEntity('Контекст set-a', 'К подходу');
     expect(screen.getByText('Сущность set-a')).toBeTruthy();
     expect(state.ensure).not.toHaveBeenCalled();
     fireEvent.click(screen.getByText('Назад в список'));
@@ -254,6 +279,43 @@ describe('COMM-08 shared inbox surfaces', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Обсуждение: Анна, Контекст exercise-a' }));
     await screen.findByRole('dialog', { name: first.thread.id });
     expect(state.ensure).toHaveBeenCalledWith(first.thread.anchor, first.thread.derivedTitleSnapshot);
+  });
+
+  it('renders connected typed leaves and flies from the correct client header, not a chat row', async () => {
+    const workout = { kind: 'occurrence', id: 'workout-a' } as const;
+    const exercise = { kind: 'occurrence', id: 'exercise-a' } as const;
+    const first = anchoredRow('workout-a', { kind: 'workout', workout });
+    const child = anchoredRow('exercise-a', { kind: 'exercise', workout, exercise });
+    const set = anchoredRow('set-a', { kind: 'set', workout, exercise, set: { kind: 'occurrence', id: 'set-a' } });
+    state.rows = [first, child, set, anchoredRow('other-workout', { kind: 'workout', workout }, 'other-pair')];
+    state.ensure.mockResolvedValue(set.thread);
+    const begin = vi.fn(), cancel = vi.fn();
+    render(<DiscussionAvatarFlightContext.Provider value={{ begin, cancel }}>
+      <DiscussionsPage role="coach" onNavigationContextChange={vi.fn()} />
+    </DiscussionAvatarFlightContext.Provider>);
+    const header = screen.getByRole('button', { name: 'Обсуждения клиента: Анна' });
+    const source = header.querySelector('.discussion-inbox__avatar-source');
+    if (!source) throw Error('Missing header avatar source');
+    const rect = { x: 18, y: 120, left: 18, top: 120, width: 40, height: 40, right: 58, bottom: 160, toJSON: () => ({}) };
+    vi.spyOn(source, 'getBoundingClientRect').mockReturnValue(rect);
+    fireEvent.click(header);
+    fireEvent.click(screen.getByRole('button', { name: /^Тренировка: Грудь,/ }));
+    const rows = [first, child, set].map(row => screen.getByRole('button', { name: 'Обсуждение: Анна, ' + row.thread.derivedTitleSnapshot }));
+    const branch = rows[0].closest('.discussion-inbox__workout-branch');
+    expect(branch).toBeTruthy();
+    for (const [index, label, color] of [[0, 'Тренировка', 'blue'], [1, 'Упражнение', 'green'], [2, 'Подход', 'purple']] as const) {
+      expect(rows[index].closest('.discussion-inbox__workout-branch')).toBe(branch);
+      expect(rows[index].querySelector('.discussion-inbox__avatar-source')).toBeNull();
+      expect(within(rows[index]).getByLabelText('Тип обсуждения: ' + label).className).toContain('ui-badge--' + color);
+      expect(rows[index].querySelector('.discussion-inbox__leaf-meta time')?.getAttribute('datetime')).toBe(state.rows[index].latest?.createdAt);
+    }
+    fireEvent.click(rows[2]);
+    await screen.findByRole('dialog', { name: set.thread.id });
+    expect(begin).toHaveBeenCalledExactlyOnceWith({
+      key: discussionAvatarFlightKey(set.thread.realmId, set.thread.anchorKey),
+      avatar: { name: 'Анна', src: 'test-avatar:Анна' },
+      source: { left: 18, top: 120, width: 40, height: 40 },
+    });
   });
 
   it('omits the client level in a scoped Coach workspace and leaves Client and All chats flat', () => {
@@ -264,7 +326,8 @@ describe('COMM-08 shared inbox surfaces', () => {
     expect(screen.queryByRole('button', { name: /^Обсуждения клиента:/ })).toBeNull();
     expect(screen.getAllByRole('button', { name: /^Тренировка:/ })).toHaveLength(1);
     fireEvent.click(screen.getByRole('button', { name: /^Тренировка:/ }));
-    expect(screen.getByRole('button', { name: 'К тренировке: Контекст workout-a' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Действия обсуждения: Контекст workout-a' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'К тренировке: Контекст workout-a' })).toBeNull();
     expect(screen.queryByText('Контекст other-workout')).toBeNull();
     fireEvent.click(screen.getByRole('tab', { name: 'Все чаты' }));
     expect(screen.queryByRole('button', { name: /^Тренировка:/ })).toBeNull();

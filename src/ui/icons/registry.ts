@@ -1,6 +1,8 @@
 import messageCirclePlusUrl from './message-circle-plus.svg';
 import tablerMessageCircleStarUrl from './tabler-message-circle-star.svg';
 import tablerMessageCircleUserUrl from './tabler-message-circle-user.svg';
+import tablerLogin2Url from './tabler-login-2.svg';
+import tablerMessagesUrl from './tabler-messages.svg';
 import folderOutlineUrl from './folder-outline.svg';
 import folderPlusUrl from './folder-plus.svg';
 import lockUrl from './lock.svg';
@@ -88,6 +90,8 @@ const uiIconRegistry = {
   'message-circle-plus': { outline: messageCirclePlusUrl, filled: messageCirclePlusUrl },
   'message-circle-star': { outline: tablerMessageCircleStarUrl, filled: tablerMessageCircleStarUrl },
   'message-circle-user': { outline: tablerMessageCircleUserUrl, filled: tablerMessageCircleUserUrl },
+  'login-2': { outline: tablerLogin2Url, filled: tablerLogin2Url },
+  messages: { outline: tablerMessagesUrl, filled: tablerMessagesUrl },
   'folder-outline': { outline: folderOutlineUrl, filled: folderOutlineUrl },
   'folder-plus': { outline: folderPlusUrl, filled: folderPlusUrl },
   'camera-rotate': { outline: cameraRotateUrl, filled: cameraRotateUrl },
