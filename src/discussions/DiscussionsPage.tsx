@@ -527,6 +527,17 @@ export function DiscussionsPage({ role, relationshipId, notificationMessageId, o
   const workoutLabels = useCoachDiscussionWorkoutLabels(db, actorId,
     groupedTraining && trainingGroups.some(group => group.workouts.length > 0));
   const expandedGroups = trainingExpansion?.scope === categoryScope ? trainingExpansion.keys : new Set<string>();
+  const clientLimitScope = useMemo(() => ({}), [categoryScope, activeTab, from, to, clientUserIds]);
+  const [trainingClientLimits, setTrainingClientLimits] = useState<{ scope: object; limits: ReadonlyMap<string, number> } | null>(null);
+  const clientLimits = trainingClientLimits?.scope === clientLimitScope ? trainingClientLimits.limits : new Map<string, number>();
+  const showMoreClient = (key: string) => {
+    cancelPendingOpen();
+    setTrainingClientLimits(previous => {
+      const limits = new Map(previous?.scope === clientLimitScope ? previous.limits : undefined);
+      limits.set(key, (limits.get(key) ?? 50) + 50);
+      return { scope: clientLimitScope, limits };
+    });
+  };
   const toggleTrainingGroup = (key: string) => {
     cancelPendingOpen();
     setTrainingExpansion(previous => {
@@ -611,6 +622,7 @@ export function DiscussionsPage({ role, relationshipId, notificationMessageId, o
         <Button rounded tonal inline onClick={workoutLabels.retry}><Text variant="footnote">Повторить</Text></Button></div> : null}
       <CoachTrainingDiscussionInbox groups={trainingGroups} relationshipId={relationshipId} limit={limit}
         expanded={expandedGroups} onToggle={toggleTrainingGroup} labels={workoutLabels.labels}
+        clientLimits={clientLimits} onMoreClient={showMoreClient}
         renderRow={row => <DiscussionInboxItem key={row.thread.id} row={row} contextFirst {...listActions} />} />
     </> : <DiscussionInboxList rows={rows.slice(0, limit)} {...listActions} />}
     {visibleCount > limit ? <Button rounded tonal onClick={() => { cancelPendingOpen(); setLimit(value => value + 50); }}><Text>Показать ещё</Text></Button> : null}
