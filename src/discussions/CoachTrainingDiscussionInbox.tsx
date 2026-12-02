@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { Button } from 'konsta/react';
 import { CloudContactAvatar } from '../contacts/CloudContactAvatar';
 import { Avatar, Badge, Icon, List, ListItem, Text } from '../ui';
 import type { DiscussionWorkoutLabel } from '../data/cloud/discussion-workout-labels';
@@ -13,6 +14,8 @@ type Props = {
   expanded: ReadonlySet<string>;
   onToggle: (key: string) => void;
   labels: ReadonlyMap<string, DiscussionWorkoutLabel>;
+  clientLimits: ReadonlyMap<string, number>;
+  onMoreClient: (key: string) => void;
   renderRow: (row: DiscussionInboxRow) => ReactNode;
 };
 
@@ -49,9 +52,10 @@ function WorkoutGroup({ group, labels, expanded, onToggle, renderRow }: {
   </section>;
 }
 
-function ClientContents({ group, limit, labels, expanded, onToggle, renderRow }: {
+function ClientContents({ group, limit, labels, expanded, onToggle, renderRow, onMore }: {
   group: ClientDiscussionGroup;
   limit?: number;
+  onMore?: () => void;
 } & Pick<Props, 'labels' | 'expanded' | 'onToggle' | 'renderRow'>) {
   const workouts = limit === undefined ? group.workouts : group.workouts.slice(0, limit);
   const other = limit === undefined ? group.other : group.other.slice(0, Math.max(0, limit - workouts.length));
@@ -62,12 +66,14 @@ function ClientContents({ group, limit, labels, expanded, onToggle, renderRow }:
       <Text variant="footnote">Программы и другие обсуждения</Text>
       <List divider="full">{other.map(renderRow)}</List>
     </section> : null}
+    {onMore && workouts.length + other.length < group.workouts.length + group.other.length
+      ? <Button rounded tonal onClick={onMore}><Text>Показать ещё</Text></Button> : null}
   </>;
 }
 
 /** Client and workout headers are presentation only. Leaf rows keep the original
  * chat, avatar-flight, category and exact-entity actions. */
-export function CoachTrainingDiscussionInbox({ groups, relationshipId, limit, expanded, onToggle, labels, renderRow }: Props) {
+export function CoachTrainingDiscussionInbox({ groups, relationshipId, limit, expanded, onToggle, labels, clientLimits, onMoreClient, renderRow }: Props) {
   const contents = { labels, expanded, onToggle, renderRow };
   if (relationshipId) {
     const group = groups.find(item => item.key === relationshipId);
@@ -76,7 +82,7 @@ export function CoachTrainingDiscussionInbox({ groups, relationshipId, limit, ex
   return <>{groups.slice(0, limit).map(group => {
     const key = 'client:' + group.key;
     const open = expanded.has(key);
-    const name = group.contact?.displayName ?? 'Личные обсуждения';
+    const name = group.contact?.displayName ?? (group.rows[0]?.thread.coachClientId === null ? 'Личные обсуждения' : 'Клиент недоступен');
     return <section key={group.key} className="discussion-inbox__group">
       <List divider="full"><ListItem
         leading={group.contact ? <CloudContactAvatar contact={group.contact} /> : <Avatar name="Вы" />}
@@ -85,7 +91,8 @@ export function CoachTrainingDiscussionInbox({ groups, relationshipId, limit, ex
         trailing={<GroupIndicators unread={group.unread} open={open} />}
         aria-label={`Обсуждения клиента: ${name}`} aria-expanded={open}
         onClick={() => onToggle(key)} /></List>
-      {open ? <div className="discussion-inbox__nested"><ClientContents group={group} {...contents} /></div> : null}
+      {open ? <div className="discussion-inbox__nested"><ClientContents group={group} limit={clientLimits.get(group.key) ?? 50}
+        onMore={() => onMoreClient(group.key)} {...contents} /></div> : null}
     </section>;
   })}</>;
 }
