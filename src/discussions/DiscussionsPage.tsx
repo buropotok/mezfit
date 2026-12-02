@@ -43,7 +43,7 @@ const discussionTypeBadges = {
   free: { label: 'Чат', color: 'gray' },
 } as const satisfies Record<DiscussionInboxRow['thread']['anchor']['kind'], { label: string; color: ComponentProps<typeof Badge>['color'] }>;
 
-type DiscussionMoveActions = ComponentProps<typeof DiscussionMoveMenu>['actions'] & {
+type DiscussionMoveActions = NonNullable<ComponentProps<typeof DiscussionMoveMenu>['actions']> & {
   remove: (row: DiscussionInboxRow) => void;
   move: (row: DiscussionInboxRow, category: AssignableDiscussionCategory | null) => void;
 };
@@ -79,6 +79,8 @@ function DiscussionInboxItem({ row, onOpen, onEntity, onOpenOrigin, onAvatarSour
   const typeBadge = discussionTypeBadges[kind];
 
   return <ListItem
+    trailingSpacing={contextFirst ? 'compact' : undefined}
+    trailingActionSpacing={contextFirst ? 'flush' : undefined}
     leading={contextFirst ? <span className="discussion-inbox__group-icon" aria-hidden="true"><Icon name="messages" /></span> : <span ref={avatarRef} className="discussion-inbox__avatar-source"
       style={hiddenAvatarKey === key ? { visibility: 'hidden' } : undefined}>
       {row.contact ? <CloudContactAvatar contact={row.contact} onSourceChange={onSourceChange} /> : <Avatar name="Вы" />}
