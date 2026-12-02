@@ -155,7 +155,8 @@ it.each([
   expect(record).not.toHaveBeenCalled();
   await showFrame(preview, width, height);
   fireEvent.click(screen.getByRole('button', { name: 'Начать запись' }));
-  expect(record).toHaveBeenCalledExactlyOnceWith(rear.stream);
+  await waitFor(() => expect(record).toHaveBeenCalledExactlyOnceWith(rear.stream));
+  expect(getUserMedia).toHaveBeenCalledOnce();
 });
 
 it('recovers the native portrait preview before recording when the rear HD stream starts wide', async () => {
