@@ -38,6 +38,6 @@ export function discussionMessageDateLabel(instant: string, now = new Date()): s
   if (day === today) return twoDigits(date.getHours()) + ':' + twoDigits(date.getMinutes());
   const monday = new Date(now);
   monday.setDate(monday.getDate() - (monday.getDay() + 6) % 7);
-  if (day >= discussionLocalDate(monday) && day < today) return shortWeekdays[date.getDay()]!;
+  if (day >= discussionLocalDate(monday) && day < today) return shortWeekdays[date.getDay()] ?? '';
   return twoDigits(date.getDate()) + ' ' + shortMonths[date.getMonth()];
 }
