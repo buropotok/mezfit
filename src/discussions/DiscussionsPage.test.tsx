@@ -166,6 +166,7 @@ describe('COMM-08 shared inbox surfaces', () => {
     fireEvent.click(screen.getByText('С даты'));
     fireEvent.click(screen.getByText('Выбрать 7 ноября'));
     await waitFor(() => expect(screen.queryByText('Контекст yesterday')).toBeNull());
+    expect(screen.queryByRole('button', { name: 'Обсуждения клиента: Ольга' })).toBeNull();
     expect(screen.queryByText('Контекст other')).toBeNull();
     expect(screen.getByText('Контекст first')).toBeTruthy();
     fireEvent.click(screen.getByText('Сбросить'));
@@ -197,15 +198,18 @@ describe('COMM-08 shared inbox surfaces', () => {
     expect(screen.getByText('Все клиенты')).toBeTruthy();
     selectClients('Анна');
     expandClient('Анна');
+    expect(screen.queryByRole('button', { name: 'Обсуждения клиента: Ольга' })).toBeNull();
     expect(screen.queryByText('Контекст other')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'К программе: Контекст first' }));
     fireEvent.click(screen.getByText('Назад в список'));
+    expect(screen.queryByRole('button', { name: 'Обсуждения клиента: Ольга' })).toBeNull();
     expect(screen.queryByText('Контекст other')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Поиск клиента' }));
     fireEvent.change(screen.getByPlaceholderText('Поиск клиента'), { target: { value: 'Ольга' } });
     fireEvent.click(screen.getByRole('button', { name: 'Выбрать клиента Ольга' }));
     act(() => (navigation.mock.calls.at(-1)?.[0] as NavigationContext).onBack?.());
     expect(screen.queryByPlaceholderText('Поиск клиента')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Обсуждения клиента: Ольга' })).toBeNull();
     expect(screen.queryByText('Контекст other')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Поиск клиента' }));
     fireEvent.click(screen.getByRole('button', { name: 'Выбрать все' }));
