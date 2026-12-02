@@ -184,6 +184,37 @@ it('starts recording on the prepared portrait stream when only its preview dimen
   expect(preview.srcObject).toBe(rear.stream);
 });
 
+it('waits for the existing portrait preview at the shutter without reconfiguring or reopening it', async () => {
+  const rear = camera('environment');
+  const applyConstraints = vi.fn(async () => {});
+  Object.assign(rear.video, { applyConstraints });
+  const { open, getUserMedia } = openRecorder();
+  vi.stubGlobal('screen', { orientation: { type: 'portrait-primary' } });
+  getUserMedia.mockResolvedValueOnce(rear.stream);
+  open();
+
+  const preview = screen.getByLabelText<HTMLVideoElement>('Изображение с камеры');
+  await waitFor(() => expect(preview.srcObject).toBe(rear.stream));
+  await showFrame(preview);
+  let width = 1280;
+  let height = 720;
+  Object.defineProperties(preview, {
+    videoWidth: { get: () => width, configurable: true },
+    videoHeight: { get: () => height, configurable: true },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Начать запись' }));
+  expect(record).not.toHaveBeenCalled();
+
+  width = 720;
+  height = 1280;
+  fireEvent.resize(preview);
+  await waitFor(() => expect(record).toHaveBeenCalledExactlyOnceWith(rear.stream));
+
+  expect(applyConstraints).not.toHaveBeenCalled();
+  expect(getUserMedia).toHaveBeenCalledOnce();
+  expect(preview.srcObject).toBe(rear.stream);
+});
+
 it('recovers the native portrait preview before recording when the rear HD stream starts wide', async () => {
   const rear = camera('environment');
   const { open, getUserMedia } = openRecorder();
