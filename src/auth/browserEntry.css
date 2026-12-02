@@ -1,0 +1,39 @@
+@import '../ui/html-entry/entry.css';
+
+#browser-entry { display: none; }
+[data-browser-entry] #browser-entry { display: grid; }
+[data-browser-entry] #root { visibility: hidden; }
+
+#browser-entry [role="alert"] { color: #ffc9cb; }
+
+#browser-entry .browser-entry__field {
+  display: grid;
+  gap: 5px;
+  text-align: start;
+}
+
+#browser-entry .browser-entry__input {
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid #525258;
+  border-radius: 12px;
+  background: #17171a;
+  color: inherit;
+}
+
+#browser-entry .browser-entry__roles {
+  display: flex;
+  gap: 16px;
+  justify-content: center;
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+
+#browser-entry .browser-entry__roles label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 36px;
+}

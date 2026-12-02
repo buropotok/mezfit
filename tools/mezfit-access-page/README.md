@@ -5,11 +5,12 @@ public entry at `https://mezfit.ru/` on 2026-11-30. The application remains
 on `https://mezfit.online/` in Yandex Cloud. The retired GIF review page and
 its artifact are not part of this deployment.
 
-The entry page is intentionally standalone: three static files, no main SPA,
+The entry page is an independent static build without the main SPA,
 React/Konsta runtime, Dexie, account store, Telegram SDK, service worker,
 external font CDN, credentials, or analytics. This preserves the already
 approved independent diagnostic boundary, using the documented semantic type
-sizes and capsule actions without modifying any product UI Kit primitive.
+sizes and capsule actions. Both web origins use the same local logo, Liquid
+Popover geometry and Liquid Convex material tokens.
 
 ## URL and network contract
 
@@ -51,8 +52,8 @@ JavaScript is disabled, the root link cannot preserve an invite.
 
 The existing trusted-main Yandex release adds the exact marker route, preserving
 the reviewed Gateway contract and checking readback. The independent Pages
-workflow `deploy-mezfit-entry.yml` publishes only these three static files
-at the root after a successful current-main Yandex release and a read-only
+workflow `deploy-mezfit-entry.yml` builds and publishes the standalone HTML entry
+and its local assets at the root after a successful current-main Yandex release and a read-only
 live marker check. The repository owner may also dispatch it on current main.
 No cloud or DNS operation is executed by a PR.
 
@@ -85,11 +86,11 @@ or Telegram request is sent by the entry page. In a messenger browser that
 cannot survive the VPN switch, use its "open in browser" menu with the full
 entry URL. Real network accessibility is not established by unit tests.
 
-The main app's existing login, sessions, Telegram integration, Dexie Cloud
-and ACL stay unchanged in this PR. Target direction: Web-only, login and
-password, reusable web invitations; Telegram account linking is postponed
-as an optional integration. Do not remove legacy consumers before their
-replacement is verified. For a public commercial launch, confirm GitHub
+On `mezfit.online`, the static entry owns session verification, sign-in and
+registration before React loads. It uses the existing same-origin session and
+password API. The compiled React application starts after receiving a verified
+password identity. Telegram Mini App launches use their existing SDK and app
+entry. For a public commercial launch, confirm GitHub
 Pages hosting policy suitability or move the independent static entry to
 a suitable host.
 

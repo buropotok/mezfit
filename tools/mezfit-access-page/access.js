@@ -44,6 +44,7 @@ export function initializeAccessPage(
   fetchImpl = fetch,
   win = window,
   retryMs = RETRY_INTERVAL_MS,
+  onRecovery = () => {},
 ) {
   const panel = doc.getElementById('entry-panel');
   const title = doc.getElementById('page-title');
@@ -64,6 +65,7 @@ export function initializeAccessPage(
     description.textContent = 'Попросите тренера отправить приглашение ещё раз.';
     status.textContent = '';
     openLink.textContent = 'Открыть Mezfit';
+    onRecovery();
     return;
   }
 
@@ -111,6 +113,7 @@ export function initializeAccessPage(
       return;
     }
     render('down');
+    onRecovery();
     timer = setTimeout(check, retryMs);
   }
 
@@ -126,12 +129,4 @@ export function initializeAccessPage(
   win.addEventListener('online', () => { void check(); });
   render('checking');
   void check();
-}
-
-if (typeof document !== 'undefined') {
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', () => initializeAccessPage(), { once: true });
-  } else {
-    initializeAccessPage();
-  }
 }

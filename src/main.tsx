@@ -1,3 +1,4 @@
+import type { PasswordBrowserIdentity } from './auth/browserSession';
 import { KonstaProvider } from 'konsta/react';
 import React from 'react';
 import { createRoot } from 'react-dom/client';
@@ -27,24 +28,31 @@ function resolveRoot(): HTMLElement {
 
 const root = resolveRoot();
 
+function finishBrowserEntry() {
+  document.getElementById('browser-entry')?.remove();
+  document.documentElement.removeAttribute('data-browser-entry');
+}
+
 function BootCompletion({ children }: { children: React.ReactNode }) {
   React.useEffect(() => {
+    finishBrowserEntry();
     finishBoot();
   }, []);
   return <>{children}</>;
 }
 
-async function bootstrap(): Promise<void> {
+async function bootstrap(browserIdentity?: PasswordBrowserIdentity): Promise<void> {
   root.classList.add('k-ios', 'dark', 'safe-areas');
   try {
     // No mounted React/Dexie instances can reopen the stores during deletion.
     await completePendingLocalDataReset();
   } catch {
+    finishBrowserEntry();
     root.setAttribute('role', 'alert');
     root.textContent = 'Не удалось очистить локальные данные. Закройте другие окна Mezfit и откройте приложение заново.';
     return;
   }
-  let content = <App />;
+  let content = <App browserIdentity={browserIdentity} />;
   const isFullscreenDayScheduleUiKit = (
     window.location.pathname === '/ui-kit-day-schedule.html'
     || window.location.pathname === '/ui-kit-day-schedule'
@@ -71,7 +79,11 @@ async function bootstrap(): Promise<void> {
   );
 }
 
-void startAppBootstrap(async () => {
-  await waitForTelegramSdk();
-  await bootstrap();
-});
+export function startMezfit(browserIdentity?: PasswordBrowserIdentity) {
+  return startAppBootstrap(async () => {
+    await waitForTelegramSdk();
+    await bootstrap(browserIdentity);
+  });
+}
+
+if (!document.documentElement.hasAttribute('data-browser-entry')) void startMezfit();

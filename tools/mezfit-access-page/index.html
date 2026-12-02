@@ -3,38 +3,43 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-    <meta name="theme-color" content="#f6f8fc">
+    <meta name="theme-color" content="#000000">
     <meta name="description" content="Проверка подключения к приложению Mezfit.">
     <meta name="robots" content="noindex,nofollow">
     <meta name="referrer" content="no-referrer">
     <title>Mezfit — вход в приложение</title>
-    <link rel="stylesheet" href="./styles.css">
-    <script type="module" src="./access.js"></script>
+    <link rel="stylesheet" href="../../src/ui/html-entry/entry.css">
+    <script type="module" src="./access-entry.ts"></script>
   </head>
-  <body>
-    <main class="layout">
-      <section id="entry-panel" class="entry-card" data-state="checking" aria-labelledby="page-title">
-        <div class="brand" aria-label="Mezfit">
-          <span class="brand-symbol type-title" aria-hidden="true">M</span>
-          <span class="type-title">mezfit<span class="brand-dot">.</span></span>
-        </div>
-        <div class="status-mark" aria-hidden="true">
-          <svg class="network-icon" width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M2 8.82a15 15 0 0 1 4.18-2.73M10.65 5.06A15 15 0 0 1 22 8.82M5 12.86a10 10 0 0 1 5.42-2.71M16.4 11.02A10 10 0 0 1 19 12.86M8.5 16.9a5 5 0 0 1 7 0M12 20h.01M3 3l18 18"/>
-          </svg>
-        </div>
-        <div role="status" aria-live="polite">
-          <h1 id="page-title" class="type-large-title">Открываем Mezfit</h1>
-          <p id="entry-description" class="type-body">Проверяем доступность сервера. Переход произойдёт автоматически.</p>
-          <p id="site-status" class="type-footnote">Проверяем соединение…</p>
-        </div>
-        <div class="actions">
-          <button id="retry" class="action action-primary type-body" type="button" hidden>Проверить подключение</button>
-          <a id="open-mezfit" class="action action-secondary type-body" href="https://mezfit.online/" rel="noreferrer">Попробовать открыть Mezfit</a>
-        </div>
-        <noscript><p class="type-footnote">Для автоматического перехода и сохранения приглашения включите JavaScript.</p></noscript>
-      </section>
-      <p class="type-caption footnote">© Mezfit</p>
+  <body style="margin:0;background:#000">
+    <main id="access-entry" class="liquid-entry" data-pulsing>
+      <div class="liquid-entry__frame">
+        <img class="liquid-entry__logo liquid-entry__origin ui-glass-surface--halo-lifted"
+          src="../../src/ui/html-entry/mezfit-logo.webp" alt="Mezfit" fetchpriority="high">
+        <p class="liquid-entry__status type-body" role="status">Проверка соединения</p>
+        <div class="liquid-entry__surface" aria-hidden="true" hidden></div>
+        <section id="entry-panel" class="liquid-entry__panel" data-state="checking" aria-labelledby="page-title" hidden>
+          <div class="liquid-entry__content liquid-entry__stack">
+            <img class="liquid-entry__logo liquid-entry__small-logo ui-glass-surface--halo-lifted"
+              src="../../src/ui/html-entry/mezfit-logo.webp" alt="Mezfit">
+            <div class="liquid-entry__stack" role="status" aria-live="polite">
+              <h1 id="page-title" class="type-headline">Открываем Mezfit</h1>
+              <p id="entry-description" class="type-body"></p>
+              <p id="site-status" class="type-footnote"></p>
+            </div>
+            <button id="retry" class="liquid-entry__action liquid-entry__action--primary type-body" type="button" hidden>Проверить подключение</button>
+            <a id="open-mezfit" class="liquid-entry__action type-body" href="https://mezfit.online/" rel="noreferrer">Попробовать открыть Mezfit</a>
+          </div>
+        </section>
+        <noscript>
+          <div class="liquid-entry__panel">
+            <div class="liquid-entry__content liquid-entry__stack">
+              <p class="type-body">Для автоматического перехода и сохранения приглашения включите JavaScript.</p>
+              <a class="liquid-entry__action type-body" href="https://mezfit.online/" rel="noreferrer">Открыть Mezfit</a>
+            </div>
+          </div>
+        </noscript>
+      </div>
     </main>
   </body>
 </html>

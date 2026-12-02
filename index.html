@@ -5,6 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#101114" />
     <title>Mezfit</title>
+    <link rel="stylesheet" href="/src/auth/browserEntry.css" />
+    <noscript><style>#browser-entry { display: grid; }</style></noscript>
     <style>
       #mezfit-boot-diagnostics {
         position: fixed;
@@ -74,6 +76,7 @@
         var finished = false;
         var failed = false;
         var panel = null;
+        var watchdog;
         var launchStartParam = captureLaunchStartParam();
 
         function launchParamFrom(value) {
@@ -124,6 +127,7 @@
         function finish() {
           if (finished) return;
           finished = true;
+          pauseWatchdog();
           lastStage = 'app-ready';
           if (panel && panel.parentNode) panel.parentNode.removeChild(panel);
           panel = null;
@@ -203,7 +207,21 @@
           report(stage, details);
         }
 
+        function pauseWatchdog() {
+          window.clearTimeout(watchdog);
+        }
+
+        function resumeWatchdog() {
+          pauseWatchdog();
+          watchdog = window.setTimeout(function () {
+            if (finished || (failed && panel)) return;
+            renderPanel(lastStage, { reason: 'watchdog' });
+          }, 8000);
+        }
+
         window.__MEZFIT_BOOT__ = {
+          pauseWatchdog: pauseWatchdog,
+          resumeWatchdog: resumeWatchdog,
           mark: mark,
           report: report,
           finish: finish,
@@ -223,12 +241,7 @@
           var errorName = reason && reason.name ? String(reason.name) : 'UnhandledRejection';
           fail('unhandled-rejection', { errorName: errorName });
         });
-        window.setTimeout(function () {
-          if (finished) return;
-          var observedStage = lastStage;
-          if (failed && panel) return;
-          renderPanel(observedStage, { reason: 'watchdog' });
-        }, 8000);
+        resumeWatchdog();
       }());
     </script>
     <script>
@@ -247,6 +260,12 @@
         var boot = window.__MEZFIT_BOOT__;
         if (!isTelegramMiniAppLaunch(window.location.search) &&
             !isTelegramMiniAppLaunch(window.location.hash)) {
+          var host = window.location.hostname;
+          if ((host === 'mezfit.online' || host === 'localhost' || host === '127.0.0.1') &&
+              !/^\/ui-kit(?:[./-]|$)/.test(window.location.pathname)) {
+            document.documentElement.setAttribute('data-browser-entry', '');
+            document.querySelector('meta[name=theme-color]').setAttribute('content', '#000000');
+          }
           boot.mark('telegram-sdk-skipped');
           return;
         }
@@ -279,11 +298,51 @@
     </script>
   </head>
   <body>
+    <main id="browser-entry" class="liquid-entry">
+      <div class="liquid-entry__frame">
+        <img class="liquid-entry__logo liquid-entry__origin ui-glass-surface--halo-lifted"
+          src="/src/ui/html-entry/mezfit-logo.webp" alt="Mezfit" fetchpriority="high" />
+        <div class="liquid-entry__surface" aria-hidden="true" hidden></div>
+        <section class="liquid-entry__panel" aria-labelledby="browser-entry-title" hidden>
+          <div class="liquid-entry__content liquid-entry__stack">
+            <h1 id="browser-entry-title" class="type-headline">Вход в Mezfit</h1>
+            <p id="browser-entry-checking" class="type-body" role="status">Проверяем браузерную сессию…</p>
+            <div id="browser-entry-recovery" class="liquid-entry__stack" hidden>
+              <p id="browser-entry-session-error" class="type-body" role="alert"></p>
+              <button id="browser-entry-retry" type="button" class="liquid-entry__action type-body">Повторить проверку</button>
+            </div>
+            <form method="post" class="liquid-entry__stack" hidden>
+              <p id="browser-entry-created" class="type-body" role="status" hidden>Аккаунт создан. Войдите с тем же логином и паролем.</p>
+              <label class="browser-entry__field type-footnote" for="browser-entry-login">
+                Логин
+                <input id="browser-entry-login" class="browser-entry__input type-body" name="username"
+                  autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="32" required />
+              </label>
+              <label class="browser-entry__field type-footnote" for="browser-entry-password">
+                Пароль
+                <input id="browser-entry-password" class="browser-entry__input type-body" name="password"
+                  type="password" autocomplete="current-password" minlength="8" maxlength="128" required />
+              </label>
+              <fieldset id="browser-entry-roles" class="browser-entry__roles type-body" hidden>
+                <legend class="type-footnote">Роль</legend>
+                <label><input type="radio" name="role" value="client" checked /> Клиент</label>
+                <label><input type="radio" name="role" value="coach" /> Тренер</label>
+              </fieldset>
+              <p id="browser-entry-form-error" class="type-body" role="alert" hidden></p>
+              <button id="browser-entry-submit" type="submit"
+                class="liquid-entry__action liquid-entry__action--primary type-body">Войти</button>
+              <button id="browser-entry-toggle" type="button" class="liquid-entry__action type-body">Зарегистрироваться</button>
+            </form>
+          </div>
+        </section>
+        <noscript><p class="liquid-entry__status type-body">Чтобы войти в Mezfit, включите JavaScript.</p></noscript>
+      </div>
+    </main>
     <div id="root"></div>
     <script>window.__MEZFIT_BOOT__.mark('main-module-requested');</script>
     <script
       type="module"
-      src="/src/main.tsx"
+      src="/src/browserStart.ts"
       onerror="window.__MEZFIT_BOOT__.fail('main-module-error', { reason: 'load-error' })"
     ></script>
   </body>
