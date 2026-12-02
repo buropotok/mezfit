@@ -70,7 +70,6 @@ export function useVideoNoteRecorder(onRecorded?: (clip: VideoNoteRecording) => 
   const previewAbortRef = useRef<AbortController | null>(null);
   const readyPreviewRef = useRef<{
     video: HTMLVideoElement; stream: MediaStream; orientation: 'portrait' | 'landscape';
-    width: number; height: number;
   } | null>(null);
 
   const reportFailure = useCallback((
@@ -234,11 +233,12 @@ export function useVideoNoteRecorder(onRecorded?: (clip: VideoNoteRecording) => 
       const { width, height } = VIDEO_RECORDING_PROFILES[orientation];
       metrics.cameraRequestedSize = `${width}x${height}`;
       metrics.cameraAcquisition ??= 'reused';
-      source.getVideoTracks().forEach(track => { track.enabled = true; });
+      source.getVideoTracks().forEach(track => { if (!track.enabled) track.enabled = true; });
 
       const ready = readyPreviewRef.current;
+      // Resolution can settle after preview starts without changing the capture orientation.
       const warm = video && ready?.video === video && ready.stream === source && ready.orientation === orientation
-        && ready.width === video.videoWidth && ready.height === video.videoHeight && hasCameraFrame(video, source);
+        && hasCameraFrame(video, source) && matchesCameraOrientation(video, orientation);
       let result = warm ? 'ready' : video
         ? await prepare(video, source, orientation, previewAbort, metrics, true)
         : 'preview';
@@ -298,7 +298,7 @@ export function useVideoNoteRecorder(onRecorded?: (clip: VideoNoteRecording) => 
         updateStatus('error');
         return false;
       }
-      readyPreviewRef.current = { video, stream: source, orientation, width: video.videoWidth, height: video.videoHeight };
+      readyPreviewRef.current = { video, stream: source, orientation };
       if (permissionOnly) {
         if (!warm) reportFailure('CAMERA_PROFILE_READY', {
           ...metrics, cameraWidth: String(cameraSettingsRef.current.width ?? video.videoWidth),
@@ -308,7 +308,7 @@ export function useVideoNoteRecorder(onRecorded?: (clip: VideoNoteRecording) => 
         return false;
       }
     }
-    source.getTracks().forEach(track => { track.enabled = true; });
+    source.getTracks().forEach(track => { if (!track.enabled) track.enabled = true; });
     recordingStreamRef.current = source;
 
     let recorder: MediaRecorder | null = null;
