@@ -3,7 +3,7 @@ import { withErrorCode } from '../../shared/app-error-codes';
 import { useVideoNoteCameraSession, type VideoNoteFacingMode } from './useVideoNoteCameraSession';
 
 import { recordingOptionsCandidates, VIDEO_RECORDING_PROFILES, type VideoRecordingProfile } from './video-recording-profile';
-import { hasCameraFrame, matchesCameraOrientation } from './camera-orientation';
+import { hasCameraFrame, matchesCameraOrientation, waitForCameraFrame } from './camera-orientation';
 import { getVideoRecordingFormatPreference } from './video-recording-format-preference';
 import { reportVideoRecordingFailure } from './video-recording-diagnostics';
 import type { VideoRecordingDiagnostic, VideoRecordingErrorCode } from '../../shared/video-recording-diagnostic';
@@ -19,8 +19,8 @@ export type VideoNoteRecorderStatus = 'idle' | 'requesting' | 'recording' | 'pro
 const UNSUPPORTED_AVC = Symbol('unsupported-avc');
 
 type CameraOptions = { requireFacing?: boolean } & (
-  { video: HTMLVideoElement | null; profile: Exclude<VideoRecordingProfile, 'circle'> }
-  | { video?: never; profile?: never }
+  { video: HTMLVideoElement | null; profile: Exclude<VideoRecordingProfile, 'circle'>; recordExistingPreview?: true }
+  | { video?: never; profile?: never; recordExistingPreview?: never }
 );
 function cameraError(error: unknown): string {
   if (error instanceof DOMException) {
@@ -181,6 +181,7 @@ export function useVideoNoteRecorder(onRecorded?: (clip: VideoNoteRecording) => 
     updateStatus('requesting');
     const started = performance.now();
     const ordinary = profile !== 'circle';
+    const recordExistingPreview = ordinary && !permissionOnly && cameraOptions?.recordExistingPreview === true;
     const requireFacing = cameraOptions?.requireFacing ?? false;
     const previewAbort = ordinary ? new AbortController() : null;
     previewAbortRef.current = previewAbort;
@@ -188,7 +189,7 @@ export function useVideoNoteRecorder(onRecorded?: (clip: VideoNoteRecording) => 
     const metrics: VideoRecordingDiagnostic['device'] = ordinary ? { cameraRequestedFacing: facing } : {};
     const finishPreparation = () => { if (previewAbortRef.current === previewAbort) previewAbortRef.current = null; };
     let source = liveStream(facing, requireFacing);
-    if (!source) {
+    if (!source && !recordExistingPreview) {
       setStream(null);
       cameraSettingsRef.current = {};
       try { source = await acquire(facing, requireFacing, metrics); }
@@ -233,15 +234,27 @@ export function useVideoNoteRecorder(onRecorded?: (clip: VideoNoteRecording) => 
       const { width, height } = VIDEO_RECORDING_PROFILES[orientation];
       metrics.cameraRequestedSize = `${width}x${height}`;
       metrics.cameraAcquisition ??= 'reused';
-      source.getVideoTracks().forEach(track => { if (!track.enabled) track.enabled = true; });
+      if (!recordExistingPreview) {
+        source.getVideoTracks().forEach(track => { if (!track.enabled) track.enabled = true; });
+      }
 
       const ready = readyPreviewRef.current;
-      // Resolution can settle after preview starts without changing the capture orientation.
-      const warm = video && ready?.video === video && ready.stream === source && ready.orientation === orientation
+      const prepared = ready?.stream === source && ready.video === video && ready.orientation === orientation;
+      const warm = video && (prepared || recordExistingPreview)
         && hasCameraFrame(video, source) && matchesCameraOrientation(video, orientation);
-      let result = warm ? 'ready' : video
-        ? await prepare(video, source, orientation, previewAbort, metrics, true)
-        : 'preview';
+      let result = warm ? 'ready' : 'preview';
+      if (video && !warm) {
+        if (recordExistingPreview) {
+          // Shutter must never renegotiate. Wait for the same preview to recover if it briefly loses orientation.
+          if (await waitForCameraFrame(video, previewAbort.signal, orientation, source)) {
+            result = 'ready';
+          } else if (hasCameraFrame(video, source)) {
+            result = 'orientation';
+          }
+        } else {
+          result = await prepare(video, source, orientation, previewAbort, metrics, true);
+        }
+      }
 
       if (result === 'reopen' && current() && video) {
         readyPreviewRef.current = null;

@@ -50,7 +50,12 @@ export function DiscussionVideoRecorder({ onCancel, onGallery, onUse, onTrimFall
   const actualFacing = stream?.getVideoTracks()[0]?.getSettings?.().facingMode ?? facing;
   const nextFacing = actualFacing === 'user' ? 'environment' : 'user';
   const beginRecording = () => {
-    void start(facing, false, { video: cameraPreview.current, profile: phoneVideoProfile(), requireFacing: selectedFacing !== null });
+    void start(facing, false, {
+      video: cameraPreview.current,
+      profile: phoneVideoProfile(),
+      requireFacing: selectedFacing !== null,
+      recordExistingPreview: true,
+    });
   };
   const checkPreviewOrientation = () => {
     const video = cameraPreview.current;
