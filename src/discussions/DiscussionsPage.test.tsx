@@ -16,7 +16,7 @@ const state = vi.hoisted(() => ({ db: {}, rows: [] as DiscussionInboxRow[], ensu
 vi.mock('./DiscussionsProvider', () => ({ useDiscussions: () => ({ rows: state.rows, unread: 0, loading: false, error: '', retry: vi.fn() }) }));
 vi.mock('../data/cloud/discussion-workout-labels', async importOriginal => {
   const actual = await importOriginal<typeof import('../data/cloud/discussion-workout-labels')>();
-  return { ...actual, observeCoachDiscussionWorkoutLabels: (_db: unknown, _actor: string,
+  return { ...actual, observeCoachDiscussionWorkoutLabels: (_db: unknown, _actor: string, _targets: readonly unknown[],
     next: (labels: ReadonlyMap<string, { name: string; date: string }>) => void) => {
     next(new Map([[actual.discussionWorkoutGroupKey('pair', { kind: 'occurrence', id: 'workout-a' }),
       { name: 'Грудь', date: new Date(2026, 10, 7, 10).toISOString() }]]));
