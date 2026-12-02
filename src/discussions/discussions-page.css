@@ -27,7 +27,6 @@
 .discussion-inbox__leaf-meta {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   flex-wrap: wrap;
   gap: var(--ui-space-1);
   min-width: 0;
