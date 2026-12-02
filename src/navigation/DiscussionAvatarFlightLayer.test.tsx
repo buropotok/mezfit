@@ -48,6 +48,15 @@ describe('shared discussion avatar -> navbar', () => {
     expect(arrived).toHaveBeenCalledWith(7);
   });
 
+  it('clips the temporary avatar to a transparent circle instead of an opaque theme-root square', () => {
+    const view = render(<DiscussionAvatarFlightLayer flight={flight} target={null} onArrived={vi.fn()} />);
+    const movingAvatar = view.container.firstElementChild as HTMLElement;
+    expect(movingAvatar.style.backgroundColor).toBe('transparent');
+    expect(movingAvatar.style.borderRadius).toBe('50%');
+    expect(movingAvatar.style.overflow).toBe('hidden');
+    expect(movingAvatar.querySelector('img')?.getAttribute('src')).toBe('blob:anna');
+  });
+
   it('honors reduced motion without waiting for transitionend', () => {
     vi.stubGlobal('matchMedia', () => ({ matches: true }));
     const arrived = vi.fn();

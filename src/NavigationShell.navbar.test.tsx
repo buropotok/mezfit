@@ -258,6 +258,23 @@ describe('NavigationShell MezfitNavbar integration', () => {
       .toBe(navbarGlass?.style.getPropertyValue('--ui-glass-surface-saturation'));
   });
 
+  it.each(['coach', 'client'] as const)('uses the explicit current material for the %s Navbar menu even without inherited blur', role => {
+    const view = render(<NavigationShell me={{ ...me, roles: [role] }} activeRole={role}
+      destination="discussions" context={null} onDestinationChange={vi.fn()} onRoleSwitch={vi.fn()}
+      glassPreset="blue" glassOptics={false} glassBlur={11}>
+      <div>Inbox</div>
+    </NavigationShell>);
+    const menuButton = view.getByRole('button', { name: 'Меню страницы' });
+    fireEvent.pointerDown(menuButton, { pointerType: 'touch', button: 0 });
+    fireEvent.click(menuButton);
+    const menuGlass = view.getByRole('menu', { name: 'Меню страницы' })
+      .querySelector<HTMLElement>('.ui-liquid-popover__glass');
+    expect(menuGlass?.style.getPropertyValue('--ui-glass-surface-blur')).toBe('11px');
+    expect(menuGlass?.style.getPropertyValue('--ui-glass-surface-tint-r')).toBe('10');
+    expect(menuGlass?.style.getPropertyValue('--ui-glass-surface-tint-g')).toBe('74');
+    expect(menuGlass?.style.getPropertyValue('--ui-glass-surface-tint-b')).toBe('138');
+  });
+
   it('applies shell material settings to the tab-slot FAB', () => {
     const onClick = vi.fn();
     const view = render(

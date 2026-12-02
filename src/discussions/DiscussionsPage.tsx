@@ -23,6 +23,9 @@ import { useDiscussions, type DiscussionInboxRow } from './DiscussionsProvider';
 import { useDiscussionOrganization } from './useDiscussionOrganization';
 import { findDiscussionPeer, useFreeDiscussionCreation } from './useFreeDiscussionCreation';
 import { discussionDateLabel, discussionLocalDate, groupDiscussionFeed } from './feed-presentation';
+import { groupCoachTrainingDiscussions } from './coach-training-groups';
+import { CoachTrainingDiscussionInbox } from './CoachTrainingDiscussionInbox';
+import { useCoachDiscussionWorkoutLabels } from './useCoachDiscussionWorkoutLabels';
 import { ScheduleClientFilter } from '../schedule/ScheduleClientFilter';
 import { ScheduleFilterBar } from '../schedule/ScheduleFilterBar';
 import type { EntityDiscussionAnchor } from '../../shared/discussion-anchor';
@@ -45,7 +48,7 @@ type InboxOpening = {
   flightKey?: string;
 } & ({ kind: 'chat' | 'entity' | 'notification' } | { kind: 'created'; scope: object });
 
-function DiscussionInboxItem({ row, onOpen, onEntity, onOpenOrigin, onAvatarSourceChange, hiddenAvatarKey, moveActions }: {
+function DiscussionInboxItem({ row, onOpen, onEntity, onOpenOrigin, onAvatarSourceChange, hiddenAvatarKey, moveActions, contextFirst = false }: {
   row: DiscussionInboxRow;
   onOpen: (row: DiscussionInboxRow) => void;
   onEntity: (row: DiscussionInboxRow) => void;
@@ -53,6 +56,7 @@ function DiscussionInboxItem({ row, onOpen, onEntity, onOpenOrigin, onAvatarSour
   onAvatarSourceChange?: (row: DiscussionInboxRow, src: string | undefined) => void;
   hiddenAvatarKey?: string;
   moveActions?: DiscussionMoveActions;
+  contextFirst?: boolean;
 }) {
   const avatarRef = useRef<HTMLSpanElement>(null);
   const avatarSrc = useRef<string | undefined>(undefined);
@@ -70,9 +74,10 @@ function DiscussionInboxItem({ row, onOpen, onEntity, onOpenOrigin, onAvatarSour
       style={hiddenAvatarKey === key ? { visibility: 'hidden' } : undefined}>
       {row.contact ? <CloudContactAvatar contact={row.contact} onSourceChange={onSourceChange} /> : <Avatar name="Вы" />}
     </span>}
-    title={<Text>{row.contact?.displayName ?? 'Личное обсуждение'}</Text>}
+    title={contextFirst ? <Text className="discussion-inbox__ellipsis">{row.thread.derivedTitleSnapshot}</Text>
+      : <Text>{row.contact?.displayName ?? 'Личное обсуждение'}</Text>}
     subtitle={<span className="discussion-inbox__copy">
-      <Text variant="caption" className="discussion-inbox__ellipsis">{row.thread.derivedTitleSnapshot}</Text>
+      {!contextFirst ? <Text variant="caption" className="discussion-inbox__ellipsis">{row.thread.derivedTitleSnapshot}</Text> : null}
       <Text variant="footnote" className="discussion-inbox__ellipsis">{row.latest?.text || (row.latest ? 'Вложение' : 'Сообщений пока нет')}</Text>
       {row.latest ? <Text variant="caption"><time dateTime={row.latest.createdAt}>{new Date(row.latest.createdAt).toLocaleString('ru-RU', {
         day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit',
@@ -157,6 +162,8 @@ export function DiscussionsPage({ role, relationshipId, notificationMessageId, o
   const organization = useDiscussionOrganization(db, actorId, role, inbox.rows);
   const categoryScope = useMemo(() => ({}), [organization.scope, relationshipId]);
   const [tabSelection, setTabSelection] = useState<{ scope: object; value: string } | null>(null);
+  // Owned by the page so expanding a group survives a trip to its entity and Back.
+  const [trainingExpansion, setTrainingExpansion] = useState<{ scope: object; keys: ReadonlySet<string> } | null>(null);
   const tabs = discussionCategoryTabs(role, organization.categories);
   const requestedTab = tabSelection?.scope === categoryScope ? tabSelection.value : 'training';
   const activeTab = tabs.some(tab => tab.value === requestedTab) ? requestedTab : 'all';
@@ -512,6 +519,46 @@ export function DiscussionsPage({ role, relationshipId, notificationMessageId, o
     const date = discussionLocalDate(row.latest.createdAt);
     return (!from || date >= from) && (!to || date <= to);
   });
+  const groupedTraining = role === 'coach' && activeTab === 'training';
+  const trainingGroups = groupedTraining ? groupCoachTrainingDiscussions(rows, inbox.rows) : [];
+  const workspaceGroup = relationshipId ? trainingGroups.find(group => group.key === relationshipId) : undefined;
+  const trainingCount = relationshipId ? (workspaceGroup?.workouts.length ?? 0) + (workspaceGroup?.other.length ?? 0) : trainingGroups.length;
+  const visibleCount = groupedTraining ? trainingCount : rows.length;
+  const expandedGroups = trainingExpansion?.scope === categoryScope ? trainingExpansion.keys : new Set<string>();
+  const clientLimitScope = useMemo(() => ({}), [categoryScope, activeTab, from, to, clientUserIds]);
+  const [trainingClientLimits, setTrainingClientLimits] = useState<{ scope: object; limits: ReadonlyMap<string, number> } | null>(null);
+  const clientLimits = trainingClientLimits?.scope === clientLimitScope ? trainingClientLimits.limits : new Map<string, number>();
+  const visibleWorkoutTargets = (relationshipId ? (workspaceGroup ? [workspaceGroup] : [])
+    : trainingGroups.slice(0, limit).filter(group => expandedGroups.has('client:' + group.key)))
+    .flatMap(group => group.workouts.slice(0, relationshipId ? limit : clientLimits.get(group.key) ?? 50)
+      .map(workout => ({ realmId: group.key, workout: workout.workout })));
+  const workoutLabels = useCoachDiscussionWorkoutLabels(db, actorId, visibleWorkoutTargets);
+  const showMoreClient = (key: string) => {
+    cancelPendingOpen();
+    setTrainingClientLimits(previous => {
+      const limits = new Map(previous?.scope === clientLimitScope ? previous.limits : undefined);
+      limits.set(key, (limits.get(key) ?? 50) + 50);
+      return { scope: clientLimitScope, limits };
+    });
+  };
+  const toggleTrainingGroup = (key: string) => {
+    cancelPendingOpen();
+    setTrainingExpansion(previous => {
+      const keys = new Set(previous?.scope === categoryScope ? previous.keys : undefined);
+      if (keys.has(key)) keys.delete(key); else keys.add(key);
+      return { scope: categoryScope, keys };
+    });
+  };
+  const listActions: Omit<ComponentProps<typeof DiscussionInboxList>, 'rows'> = {
+    onOpen: row => { void openChat(row); },
+    onOpenOrigin: (_row, origin) => { capturedOrigin.current = origin; },
+    onAvatarSourceChange: syncOpenedAvatarSource,
+    hiddenAvatarKey: current?.kind === 'chat' ? discussionAvatarFlightKey(current.row.thread.realmId, current.row.thread.anchorKey) : undefined,
+    moveActions: organization.snapshot && !organizationError
+      ? { categories: organization.categories, disabled: categoryBusy || Boolean(creation.current), move: moveThread,
+        remove: row => openCategoryDialog({ kind: 'delete-chat', thread: row.thread }) } : undefined,
+    onEntity: row => { cancelPendingOpen(); setOpened({ row, kind: 'entity', parent }); },
+  };
   const emptyLabel = activeTab === 'coach' ? 'Здесь чаты, которые тренер вынес в отдельную категорию.'
     : activeTab === 'client' ? 'Здесь чаты, которые клиенты вынесли в отдельную категорию.'
       : from || to || clientUserIds.length ? 'За выбранный период обсуждений нет' : 'Обсуждений пока нет';
@@ -572,16 +619,16 @@ export function DiscussionsPage({ role, relationshipId, notificationMessageId, o
     {cloud?.status === 'error' && !rows.length ? <Text role="status">{cloud.error}</Text> : null}
     {inbox.loading && !rows.length ? <Text>Загружаем обсуждения…</Text>
       : organization.loading ? <Text>Загружаем категории обсуждений…</Text>
-        : cloud?.status === 'ready' && !inbox.error && !organizationError && !rows.length ? <Text>{emptyLabel}</Text> : null}
-    <DiscussionInboxList rows={rows.slice(0, limit)} onOpen={row => { void openChat(row); }}
-      onOpenOrigin={(_row, origin) => { capturedOrigin.current = origin; }}
-      onAvatarSourceChange={syncOpenedAvatarSource}
-      hiddenAvatarKey={current?.kind === 'chat' ? discussionAvatarFlightKey(current.row.thread.realmId, current.row.thread.anchorKey) : undefined}
-      moveActions={organization.snapshot && !organizationError
-        ? { categories: organization.categories, disabled: categoryBusy || Boolean(creation.current), move: moveThread,
-          remove: row => openCategoryDialog({ kind: 'delete-chat', thread: row.thread }) } : undefined}
-      onEntity={row => { cancelPendingOpen(); setOpened({ row, kind: 'entity', parent }); }} />
-    {rows.length > limit ? <Button rounded tonal onClick={() => { cancelPendingOpen(); setLimit(value => value + 50); }}><Text>Показать ещё</Text></Button> : null}
+        : cloud?.status === 'ready' && !inbox.error && !organizationError && !visibleCount ? <Text>{emptyLabel}</Text> : null}
+    {groupedTraining ? <>
+      {workoutLabels.failed ? <div className="stack"><Text variant="footnote" role="status">Не удалось загрузить названия и даты тренировок. Обсуждения доступны.</Text>
+        <Button rounded tonal inline onClick={workoutLabels.retry}><Text variant="footnote">Повторить</Text></Button></div> : null}
+      <CoachTrainingDiscussionInbox groups={trainingGroups} relationshipId={relationshipId} limit={limit}
+        expanded={expandedGroups} onToggle={toggleTrainingGroup} labels={workoutLabels.labels}
+        clientLimits={clientLimits} onMoreClient={showMoreClient}
+        renderRow={row => <DiscussionInboxItem key={row.thread.id} row={row} contextFirst {...listActions} />} />
+    </> : <DiscussionInboxList rows={rows.slice(0, limit)} {...listActions} />}
+    {visibleCount > limit ? <Button rounded tonal onClick={() => { cancelPendingOpen(); setLimit(value => value + 50); }}><Text>Показать ещё</Text></Button> : null}
     {organizationDiagnostics.size > 0 ? <div className="stack" role="status">
       {[...organizationDiagnostics].sort((a, b) => a - b).map(code => <Text key={code} variant="footnote">Код {code}</Text>)}
       {organizationError && <Button rounded tonal onClick={organization.retry}><Text>Повторить загрузку категорий</Text></Button>}

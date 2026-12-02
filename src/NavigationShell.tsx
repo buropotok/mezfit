@@ -242,6 +242,7 @@ interface Props {
   floatingAction?: NavigationFloatingAction | null;
   glassPreset?: GlassPresetName;
   glassOptics?: boolean;
+  glassBlur?: number;
   previewWidth?: 320 | null;
   children: ReactNode;
 }
@@ -299,6 +300,7 @@ export function NavigationShell({
   floatingAction,
   glassPreset = MEZFIT_NAVBAR_GLASS_PRESET,
   glassOptics = false,
+  glassBlur,
   previewWidth = null,
   children,
 }: Props) {
@@ -643,6 +645,7 @@ export function NavigationShell({
       items={menuItems}
       preset={glassPreset}
       optics={glassOptics}
+      blur={glassBlur}
     />
   );
 

@@ -11,6 +11,7 @@ import type { LiquidGlassTextOnlyProps, LiquidGlassIconOnlyProps, LiquidPopoverP
 import { DiscussionsPage } from './DiscussionsPage';
 import type { DiscussionInboxRow } from './DiscussionsProvider';
 import { message, thread } from './discussion-fixture.test-support';
+import { saveBrowserGlassSettings } from '../glassSettings';
 
 interface Observation {
   db: object;
@@ -96,11 +97,11 @@ vi.mock('../ui', async importOriginal => {
         {typeof icon === 'object' ? icon.filled : null}
       </div>)}
     </div>,
-    LiquidPopover: ({ isOpen, onOpenChange, onPresentationChange, trigger, items, label }: LiquidPopoverProps) => {
+    LiquidPopover: ({ isOpen, onOpenChange, onPresentationChange, trigger, items, label, preset, optics, blur }: LiquidPopoverProps) => {
       useEffect(() => { onPresentationChange?.(isOpen); }, [isOpen, onPresentationChange]);
       return <>
         <button disabled={trigger.props.disabled} aria-label={label} onClick={() => onOpenChange(!isOpen)} />
-        {isOpen ? <div role="menu" aria-label={label}>{items?.map(item =>
+        {isOpen ? <div role="menu" aria-label={label} data-preset={preset} data-optics={String(optics)} data-blur={blur}>{items?.map(item =>
           <button key={item.id} role="menuitem" disabled={item.disabled} onClick={() => {
             item.onSelect?.(); onOpenChange(false);
           }}>{item.label}</button>)}</div> : null}
@@ -160,6 +161,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  window.localStorage.removeItem('mezfit.glassSettings');
   vi.resetAllMocks();
 });
 
@@ -179,6 +181,10 @@ describe('discussion category tabs', () => {
     ]);
     expect(within(tablist).queryByRole('button', { name: 'Создать категорию' })).toBeNull();
     expect(screen.getByRole('button', { name: 'Управление категориями' })).toBeTruthy();
+    if (role === 'coach') {
+      expect(threadButton('Программа')).toBeNull();
+      click('Обсуждения клиента: Анна');
+    }
     expect(threadButton('Программа')).toBeTruthy();
     expect(threadButton('Свободный чат')).toBeNull();
     click('Личное', 'tab');
@@ -267,6 +273,7 @@ describe('discussion category tabs', () => {
     click('Применить фильтр');
     click('С даты');
     click('Выбрать дату');
+    click('Обсуждения клиента: Анна');
     click('Показать ещё');
     expect(threadButton('Тренировка 50')).toBeTruthy();
     click('Питание', 'tab');
@@ -279,6 +286,25 @@ describe('discussion category tabs', () => {
 });
 
 describe('category actions', () => {
+  it('passes the selected preset, optics and blur to both discussion inbox menus', () => {
+    saveBrowserGlassSettings({ preset: 'blue', optics: true, blur: 9 });
+    const program = row('Программа');
+    state.rows = [program];
+    render(<DiscussionsPage role="client" onNavigationContextChange={navigation} />);
+    emit([[program, 'training']]);
+    click('Управление категориями');
+    const categoryMenu = screen.getByRole('menu', { name: 'Управление категориями' });
+    expect(categoryMenu.getAttribute('data-preset')).toBe('blue');
+    expect(categoryMenu.getAttribute('data-optics')).toBe('true');
+    expect(categoryMenu.getAttribute('data-blur')).toBe('9');
+    click('Управление категориями');
+    click('Переместить в категорию: Программа');
+    const moveMenu = screen.getByRole('menu', { name: 'Переместить в категорию: Программа' });
+    expect(moveMenu.getAttribute('data-preset')).toBe('blue');
+    expect(moveMenu.getAttribute('data-optics')).toBe('true');
+    expect(moveMenu.getAttribute('data-blur')).toBe('9');
+  });
+
   it('validates an empty input, keeps failed names editable, and activates one successful new category', async () => {
     const creation = deferred<CategoryDefinition>();
     state.create.mockRejectedValueOnce(new Error('DUPLICATE_DISCUSSION_CATEGORY_NAME')).mockReturnValueOnce(creation.promise);

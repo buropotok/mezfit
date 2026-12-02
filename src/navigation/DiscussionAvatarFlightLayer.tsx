@@ -57,7 +57,8 @@ export function DiscussionAvatarFlightLayer({ flight, target, onArrived }: {
     if (event.target === event.currentTarget && event.propertyName === 'transform') onArrived(flight.id);
   };
   return <div className="navigation-avatar-flight k-ios dark" aria-hidden="true" onTransitionEnd={handleEnd}
-    style={{ left: source.left, top: source.top, width: source.width, height: source.height, transform }}>
+    style={{ left: source.left, top: source.top, width: source.width, height: source.height, transform,
+      backgroundColor: 'transparent', borderRadius: '50%', overflow: 'hidden' }}>
     <Avatar name={flight.avatar.name} src={flight.avatar.src} />
   </div>;
 }
