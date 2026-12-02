@@ -52,9 +52,9 @@ export function DiscussionVideoRecorder({ onCancel, onGallery, onUse, onTrimFall
   const beginRecording = () => {
     void start(facing, false, { video: cameraPreview.current, profile: phoneVideoProfile(), requireFacing: selectedFacing !== null });
   };
-  const checkRearPreviewOrientation = () => {
+  const checkPreviewOrientation = () => {
     const video = cameraPreview.current;
-    if (status !== 'idle' || actualFacing !== 'environment' || !stream || !video || !hasCameraFrame(video, stream)) return;
+    if (status !== 'idle' || !stream || !video || !hasCameraFrame(video, stream)) return;
     const orientation = phoneVideoProfile();
     if (!matchesCameraOrientation(video, orientation)) {
       void start(facing, true, { video, profile: orientation, requireFacing: selectedFacing !== null });
@@ -64,12 +64,14 @@ export function DiscussionVideoRecorder({ onCancel, onGallery, onUse, onTrimFall
   const countingDown = countdown.remaining !== null;
   const maxSeconds = VIDEO_RECORDING_PROFILES[profile].maxDurationMs / 1000;
 
-  const enableCamera = () => { void start(facing, true, { requireFacing: selectedFacing !== null }); };
-  const switchCamera = () => {
-    setSelectedFacing(nextFacing);
-    void start(nextFacing, true, { requireFacing: true });
+  const enableCamera = () => {
+    void start(facing, true, { video: cameraPreview.current, profile: phoneVideoProfile(), requireFacing: selectedFacing !== null });
   };
-  useEffect(() => { void start('environment', true); }, [start]);
+  useEffect(() => {
+    if (!clip) {
+      void start(facing, true, { video: cameraPreview.current, profile: phoneVideoProfile(), requireFacing: selectedFacing !== null });
+    }
+  }, [clip, facing, selectedFacing, start]);
 
   useEffect(() => {
     const element = cameraPreview.current;
@@ -94,9 +96,9 @@ export function DiscussionVideoRecorder({ onCancel, onGallery, onUse, onTrimFall
     {clip
       ? <DiscussionVideoReview key="preview" clip={clip} onUse={onUse} onTrimFallback={onTrimFallback} profile={profile}
         confirmStyle={{ ...topControls, ...rightControl }} retakeStyle={{ ...centerControl, ...topControls }}
-        onRetake={() => { setClip(null); enableCamera(); }} />
+        onRetake={() => setClip(null)} />
       : <video key="camera" ref={cameraPreview} autoPlay muted playsInline aria-label="Изображение с камеры"
-        onLoadedData={checkRearPreviewOrientation} onResize={checkRearPreviewOrientation} />}
+        onLoadedData={checkPreviewOrientation} onResize={checkPreviewOrientation} />}
     <FloatingActionButton label="Назад" icon="arrow-left" placement="left" style={{ ...topControls, ...leftControl }} onClick={onCancel} />
     {countingDown && <Text variant="headline" role="status" className="discussion-video-recorder__status">
       Запись через {countdown.remaining} сек.
@@ -124,7 +126,7 @@ export function DiscussionVideoRecorder({ onCancel, onGallery, onUse, onTrimFall
       <FloatingActionButton label={nextFacing === 'user' ? 'Переключить на фронтальную камеру' : 'Переключить на заднюю камеру'}
         icon="camera-rotate" disabled={delayOpen || delayPresented}
         className={onGallery ? 'discussion-video-recorder__switch-with-gallery' : undefined}
-        style={onGallery ? switchWithGallery : { ...bottomControls, ...rightControl }} onClick={switchCamera} />
+        style={onGallery ? switchWithGallery : { ...bottomControls, ...rightControl }} onClick={() => setSelectedFacing(nextFacing)} />
       {stream && status === 'idle'
         ? <FloatingActionButton label="Начать запись" disabled={delayOpen} style={centerControl} onClick={beginRecording}>
           <Icon name="record-circle" className="discussion-video-recorder__record-icon" style={recordIconSize} />

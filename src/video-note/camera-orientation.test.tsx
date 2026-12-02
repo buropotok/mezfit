@@ -40,9 +40,11 @@ afterEach(() => {
 
 async function camera(width: number, height: number) {
   const dimensions = { width, height };
+  const video = document.createElement('video');
   const applyConstraints = vi.fn(async (_constraints: MediaTrackConstraints) => {
     dimensions.width = 720;
     dimensions.height = 1280;
+    window.setTimeout(() => video.dispatchEvent(new Event('resize')), 0);
   });
   const track = { kind: 'video', readyState: 'live', stop: vi.fn(), applyConstraints,
     getSettings: () => ({ ...dimensions, frameRate: 30, facingMode: 'environment' }) };
@@ -50,7 +52,6 @@ async function camera(width: number, height: number) {
   getUserMedia.mockResolvedValue(source);
   const hook = renderHook(() => useVideoNoteRecorder(undefined, 'portrait'));
   await act(async () => { await hook.result.current.start('environment', true); });
-  const video = document.createElement('video');
   Object.defineProperties(video, {
     srcObject: { value: source },
     videoWidth: { get: () => dimensions.width },
@@ -67,11 +68,12 @@ it('requests sensor dimensions on iPhone while preserving the circle profile', (
   expect(videoRecordingConstraints('circle')).toMatchObject({ width: { ideal: 480 }, height: { ideal: 488 } });
 });
 
-it('preserves the Android request and starts a working portrait camera without a fallback', async () => {
+it('opens the requested camera and starts an already suitable portrait stream without negotiation', async () => {
   const capture = await camera(720, 1280);
-  expect(getUserMedia).toHaveBeenCalledWith(expect.objectContaining({
-    video: expect.objectContaining({ width: { ideal: 720 }, height: { ideal: 1280 } }),
-  }));
+  expect(getUserMedia).toHaveBeenCalledExactlyOnceWith({
+    video: { facingMode: { ideal: 'environment' } },
+    audio: { echoCancellation: true, noiseSuppression: true },
+  });
   await act(async () => { expect(await capture.start()).toBe(true); });
   expect(capture.applyConstraints).not.toHaveBeenCalled();
   expect(Recorder.starts).toBe(1);
@@ -85,7 +87,7 @@ it('retries the Android sensor dimensions and starts only after the camera becom
   });
   expect(getUserMedia).toHaveBeenCalledOnce();
   expect(Recorder.starts).toBe(1);
-  expect(reportVideoRecordingFailure).toHaveBeenCalledWith('CAMERA_ORIENTATION_FALLBACK', 'portrait',
+  expect(reportVideoRecordingFailure).toHaveBeenCalledWith('CAMERA_PROFILE_READY', 'portrait',
     expect.objectContaining({ cameraFallbackResult: 'success', cameraPreviewSize: '720x1280' }));
 });
 
@@ -108,7 +110,7 @@ it('reports a rejected fallback without starting MediaRecorder', async () => {
   capture.applyConstraints.mockRejectedValue(new DOMException('Unavailable', 'OverconstrainedError'));
   await act(async () => { expect(await capture.start()).toBe(false); });
   expect(Recorder.starts).toBe(0);
-  expect(reportVideoRecordingFailure).toHaveBeenCalledWith('CAMERA_ORIENTATION_FALLBACK', 'portrait',
+  expect(reportVideoRecordingFailure).toHaveBeenCalledWith('CAMERA_ORIENTATION', 'portrait',
     expect.objectContaining({ cameraFallbackResult: 'constraints-failed', errorName: 'OverconstrainedError' }));
 });
 
@@ -117,7 +119,10 @@ it('does not start from a fallback that finishes after unmount', async () => {
   let complete = () => {};
   capture.applyConstraints.mockImplementation(() => new Promise<void>(resolve => { complete = resolve; }));
   let started: Promise<boolean> = Promise.resolve(true);
-  await act(async () => { started = capture.start(); });
+  await act(async () => {
+    started = capture.start();
+    await Promise.resolve();
+  });
   expect(capture.applyConstraints).toHaveBeenCalledOnce();
   capture.unmount();
   await act(async () => { complete(); expect(await started).toBe(false); });

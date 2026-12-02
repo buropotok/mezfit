@@ -1,5 +1,7 @@
 import { retainSessionMicrophone } from '../voice-note/sessionMicrophone';
-import { videoRecordingConstraints, type VideoRecordingProfile } from './video-recording-profile';
+import type { VideoRecordingProfile } from './video-recording-profile';
+import type { VideoRecordingDiagnostic } from '../../shared/video-recording-diagnostic';
+import { requestCircleCamera, requestOrdinaryCamera } from './camera-acquisition';
 import type { VideoNoteFacingMode } from './useVideoNoteCameraSession';
 
 let source: MediaStream | undefined;
@@ -7,6 +9,13 @@ let configuration: string | undefined;
 let pending: Promise<void> | undefined;
 let owner: symbol | undefined;
 let generation = 0;
+let ordinaryAcquisition: Promise<void> | undefined;
+const knownDevices = new Map<VideoNoteFacingMode, string>();
+
+function exitSession() {
+  knownDevices.clear();
+  closeSession();
+}
 
 function closeSession() {
   generation += 1;
@@ -15,7 +24,7 @@ function closeSession() {
   configuration = undefined;
   source?.getTracks().forEach(track => track.stop());
   source = undefined;
-  window.removeEventListener('pagehide', closeSession);
+  if (knownDevices.size === 0) window.removeEventListener('pagehide', exitSession);
 }
 
 export function hasCameraSessionAccess() {
@@ -40,6 +49,10 @@ export function ownsSessionCamera(token: symbol) {
 
 export function parkSessionCamera(token: symbol) {
   if (owner !== token) return;
+  if (pending && pending === ordinaryAcquisition) {
+    closeSession();
+    return;
+  }
   owner = undefined;
   source?.getTracks().forEach(track => { track.enabled = false; });
 }
@@ -51,6 +64,7 @@ export function discardSessionCamera(token: symbol) {
 /** A screen borrows the shared source. Page exit, camera switches and stalled previews can end it. */
 export async function acquireSessionCamera(
   token: symbol, facing: VideoNoteFacingMode, profile: VideoRecordingProfile, requireFacing = false,
+  metrics: VideoRecordingDiagnostic['device'] = {},
 ): Promise<MediaStream | null> {
   if (owner && owner !== token) throw new DOMException('Camera in use', 'NotReadableError');
   const key = JSON.stringify([facing, profile]);
@@ -60,16 +74,18 @@ export async function acquireSessionCamera(
   }
   owner = token;
   const acquisitionGeneration = generation;
-  window.addEventListener('pagehide', closeSession, { once: true });
+  window.addEventListener('pagehide', exitSession, { once: true });
   if (!hasSessionCamera(facing, profile, requireFacing) && !pending) {
     const requestGeneration = generation;
-    const request = navigator.mediaDevices.getUserMedia({
-      video: {
-        facingMode: requireFacing ? { exact: facing } : { ideal: facing },
-        ...videoRecordingConstraints(profile, facing === 'environment'),
-      },
-      audio: { echoCancellation: true, noiseSuppression: true },
-    }).then(stream => {
+    const current = () => generation === requestGeneration && owner === token;
+    const previous = ordinaryAcquisition;
+    const requestSource = async () => {
+      if (previous) await previous.catch(() => undefined);
+      if (generation !== requestGeneration) throw new DOMException('Camera session closed', 'AbortError');
+      return profile === 'circle' ? requestCircleCamera(facing, requireFacing)
+        : requestOrdinaryCamera(facing, requireFacing, knownDevices, current, metrics);
+    };
+    const request = requestSource().then(stream => {
       if (generation !== requestGeneration) {
         stream.getTracks().forEach(track => track.stop());
         throw new DOMException('Camera session closed', 'AbortError');
@@ -83,12 +99,14 @@ export async function acquireSessionCamera(
       retainSessionMicrophone(stream);
     }).finally(() => {
       if (pending === request) pending = undefined;
+      if (ordinaryAcquisition === request) ordinaryAcquisition = undefined;
     });
+    if (profile !== 'circle') ordinaryAcquisition = request;
     pending = request;
   }
   try {
     await pending;
-    if (owner !== token || !source) return null;
+    if (owner !== token || generation !== acquisitionGeneration || !source) return null;
     if (requireFacing && !matchesCameraFacing(source, facing)) {
       throw new DOMException('Requested camera unavailable', 'OverconstrainedError');
     }

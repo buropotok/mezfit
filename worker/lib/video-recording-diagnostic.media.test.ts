@@ -52,3 +52,28 @@ it('labels the media profile without changing the legacy recorder report format'
   expect(markup).toContain('Ошибка медиа');
   expect(markup).toContain('MEDIA_VIDEO_DECODE_FAILED');
 });
+
+it('formats camera timings and drops device identifiers and invalid camera metrics', async () => {
+  const post = vi.fn<typeof fetch>(async () => Response.json({ ok: true }));
+  const request = new Request('https://mezfit.example/api/diagnostics/video-recording', {
+    method: 'POST',
+    headers: { 'x-telegram-init-data': 'dummy-signed-init-data', 'content-type': 'application/json' },
+    body: JSON.stringify({
+      errorCode: 'CAMERA_PROFILE_READY', profile: 'portrait', mimeSupport: {},
+      device: {
+        cameraRequestedFacing: 'environment', cameraAcquisition: 'device-to-facing',
+        cameraInitialSize: '1080x1920', cameraAcquisitionMs: '120', cameraInitialFps: 'invalid-fps',
+        cameraRecovery: 'private-label', deviceId: 'private-identifier',
+      },
+    }),
+  });
+  const response = await handleVideoRecordingDiagnostic(request, env, post);
+  expect(response.status).toBe(200);
+  expect(post).toHaveBeenCalledOnce();
+  const payload = JSON.parse(String(post.mock.calls[0][1]?.body));
+  expect(payload.text).toContain('cameraRequestedFacing: environment');
+  expect(payload.text).toContain('cameraAcquisitionMs: 120');
+  expect(payload.text).not.toContain('invalid-fps');
+  expect(payload.text).not.toContain('private-label');
+  expect(payload.text).not.toContain('private-identifier');
+});
