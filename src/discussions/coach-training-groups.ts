@@ -1,6 +1,5 @@
 import type { DiscussionWorkout } from '../../shared/discussion-anchor';
 import type { DiscussionInboxRow } from './DiscussionsProvider';
-import { sortDiscussionFeed } from './feed-presentation';
 import { discussionWorkoutGroupKey } from '../data/cloud/discussion-workout-labels';
 
 export type WorkoutDiscussionGroup = {
@@ -32,7 +31,10 @@ export function groupCoachTrainingDiscussions(rows: readonly DiscussionInboxRow[
   }
   const clients = new Map<string, ClientDiscussionGroup>();
   const workouts = new Map<string, WorkoutDiscussionGroup>();
-  for (const row of sortDiscussionFeed(rows)) {
+  // The provider already owns the canonical tie order. A stable activity sort
+  // preserves that order instead of changing which rows fall on a page boundary.
+  const ordered = [...rows].sort((a, b) => (b.latest?.createdAt ?? '').localeCompare(a.latest?.createdAt ?? ''));
+  for (const row of ordered) {
     // Entity headers are created on opening a sheet, even without sending.
     // Keep an unread row in the exceptional case that its preview is missing.
     if (row.thread.anchor.kind !== 'free' && !row.latest && row.unread === 0) continue;
