@@ -68,6 +68,7 @@ export async function acquireSessionCamera(
 ): Promise<MediaStream | null> {
   if (owner && owner !== token) throw new DOMException('Camera in use', 'NotReadableError');
   const key = JSON.stringify([facing, profile]);
+  const previous = ordinaryAcquisition ?? (profile === 'circle' ? undefined : pending);
   if (configuration !== key || (!pending && !hasSessionCamera(facing, profile, requireFacing))) {
     closeSession();
     configuration = key;
@@ -78,7 +79,6 @@ export async function acquireSessionCamera(
   if (!hasSessionCamera(facing, profile, requireFacing) && !pending) {
     const requestGeneration = generation;
     const current = () => generation === requestGeneration && owner === token;
-    const previous = ordinaryAcquisition;
     const requestSource = async () => {
       if (previous) await previous.catch(() => undefined);
       if (generation !== requestGeneration) throw new DOMException('Camera session closed', 'AbortError');

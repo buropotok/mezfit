@@ -38,12 +38,6 @@ export async function waitForCameraFrame(
   const existingElement = supportsFrameCallback || !fresh || !track
     || video.srcObject !== source || video.readyState < 2 || typeof MediaStream === 'undefined';
   const element = existingElement ? video : document.createElement('video');
-  if (!existingElement && track) {
-    element.playsInline = true;
-    element.muted = true;
-    element.srcObject = new MediaStream([track]);
-  }
-
   let timer: ReturnType<typeof setTimeout> | undefined;
   let frameHandle: number | undefined;
   let onLoadedData: (() => void) | undefined;
@@ -52,6 +46,11 @@ export async function waitForCameraFrame(
   let onEnded: (() => void) | undefined;
   let loadedCurrentFrame = false;
   try {
+    if (!existingElement && track) {
+      element.playsInline = true;
+      element.muted = true;
+      element.srcObject = new MediaStream([track]);
+    }
     return await new Promise<boolean>(resolve => {
       timer = setTimeout(() => resolve(!fresh && (wasRendering || loadedCurrentFrame) && Boolean(source) && ready()), 2500);
       onAbort = () => resolve(false);
@@ -96,8 +95,10 @@ export async function waitForCameraFrame(
     if (onAbort) signal.removeEventListener('abort', onAbort);
     if (onEnded) track?.removeEventListener?.('ended', onEnded);
     if (!existingElement) {
-      element.pause();
-      element.srcObject = null;
+      if (element.srcObject) {
+        try { element.pause(); }
+        finally { element.srcObject = null; }
+      }
     }
   }
 }
@@ -107,7 +108,8 @@ function cameraProfileConstraints(
 ): MediaTrackConstraints {
   const { width, height } = VIDEO_RECORDING_PROFILES[usesSensorCameraDimensions() ? 'landscape' : profile];
   const capabilities = track.getCapabilities?.();
-  const bounded = (value: number, range?: MediaSettingsRange) => Math.min(range?.max ?? value, Math.max(range?.min ?? 0, value));
+  const bounded = (value: number, range?: { min?: number; max?: number }) =>
+    Math.min(range?.max ?? value, Math.max(range?.min ?? 0, value));
   return {
     width: { ideal: bounded(width, capabilities?.width) },
     height: { ideal: bounded(height, capabilities?.height) },
@@ -132,44 +134,47 @@ export async function prepareCameraProfile(
   const { width, height } = VIDEO_RECORDING_PROFILES[profile];
   metrics.cameraInitialSize ??= `${video.videoWidth}x${video.videoHeight}`;
   if (before.frameRate !== undefined) metrics.cameraInitialFps ??= String(before.frameRate);
-  const orientated = matchesCameraOrientation(video, profile);
-  const atTarget = orientated && video.videoWidth === width && video.videoHeight === height
+  const oriented = matchesCameraOrientation(video, profile);
+  const atTarget = oriented && video.videoWidth === width && video.videoHeight === height
     && (before.frameRate === undefined || Math.abs(before.frameRate - 30) < 1);
 
   if (atTarget || !allowNegotiation || typeof track.applyConstraints !== 'function') {
     metrics.cameraFallbackResult = atTarget ? 'already-ready' : allowNegotiation ? 'unsupported' : 'baseline';
-    return orientated ? 'ready' : 'orientation';
+    return oriented ? 'ready' : 'orientation';
   }
 
   const negotiationStarted = performance.now();
+  // Preserve the Android sensor-size recovery after first trying the requested
+  // dimensions. Apple mobile already gets sensor dimensions on the first attempt.
+  const formats: CameraOrientation[] = [profile];
+  if (!oriented && profile === 'portrait' && !usesSensorCameraDimensions()) formats.push('landscape');
   try {
-    let constraints = cameraProfileConstraints(profile, track);
-    // A wide decoded portrait candidate can be a native camera frame with
-    // sensor-oriented constraints, including on Android WebViews.
-    if (!orientated && profile === 'portrait') constraints = cameraProfileConstraints('landscape', track);
-
-    // From LocalTrack.restart: camera selection and format constraints are
-    // separate, and the newly configured track must be confirmed before use.
-    await track.applyConstraints(constraints);
-    if (signal.aborted) return 'interrupted';
-    if (await waitForCameraFrame(video, signal, profile, source, true)) {
-      metrics.cameraFallbackResult = 'success';
-      return 'ready';
+    for (const format of formats) {
+      try {
+        // LocalTrack.restart applies format constraints separately from device selection.
+        await track.applyConstraints(cameraProfileConstraints(format, track));
+        if (signal.aborted) return 'interrupted';
+        if (await waitForCameraFrame(video, signal, profile, source, true)) {
+          metrics.cameraFallbackResult = 'success';
+          if (format !== profile) metrics.cameraRecovery = 'sensor-dimensions';
+          return 'ready';
+        }
+        metrics.cameraFallbackResult = 'orientation-mismatch';
+      } catch (error) {
+        if (signal.aborted) return 'interrupted';
+        metrics.cameraFallbackResult = 'constraints-failed';
+        metrics.errorName = error instanceof DOMException ? error.name : 'unknown';
+        // A rejected change can preserve the last good stream. Verify a fresh
+        // frame before accepting that stream as a fallback.
+        if (oriented && await waitForCameraFrame(video, signal, profile, source, true)) return 'ready';
+      }
+      if (signal.aborted) return 'interrupted';
+      if (!hasCameraFrame(video, source)) return 'reopen';
     }
-    metrics.cameraFallbackResult = 'orientation-mismatch';
-  } catch (error) {
-    if (signal.aborted) return 'interrupted';
-    metrics.cameraFallbackResult = 'constraints-failed';
-    metrics.errorName = error instanceof DOMException ? error.name : 'unknown';
-    // A rejected applyConstraints can leave the last good frame usable, but
-    // prove the track still delivers fresh frames before recording from it.
-    if (orientated && await waitForCameraFrame(video, signal, profile, source, true)) return 'ready';
   } finally {
     metrics.cameraNegotiationMs = String(Math.round(performance.now() - negotiationStarted));
   }
-  if (signal.aborted) return 'interrupted';
-  // Reopen only when there was a working orientation to restore or when the
-  // track stalled. Repeating the same initial request cannot fix a live track
-  // that already produced the same wrong orientation before negotiation.
-  return orientated || !hasCameraFrame(video, source) ? 'reopen' : 'orientation';
+  // Reopen only when there was a working orientation to restore. The same
+  // baseline request cannot fix a live camera that started in the wrong orientation.
+  return oriented ? 'reopen' : 'orientation';
 }

@@ -79,16 +79,28 @@ it('opens the requested camera and starts an already suitable portrait stream wi
   expect(Recorder.starts).toBe(1);
 });
 
-it('retries the Android sensor dimensions and starts only after the camera becomes portrait', async () => {
+it('requests portrait dimensions after the first frame and waits for the configured stream', async () => {
   const capture = await camera(1280, 720);
   await act(async () => { expect(await capture.start()).toBe(true); });
   expect(capture.applyConstraints).toHaveBeenCalledExactlyOnceWith({
-    width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 },
+    width: { ideal: 720 }, height: { ideal: 1280 }, frameRate: { ideal: 30 },
   });
   expect(getUserMedia).toHaveBeenCalledOnce();
   expect(Recorder.starts).toBe(1);
   expect(reportVideoRecordingFailure).toHaveBeenCalledWith('CAMERA_PROFILE_READY', 'portrait',
     expect.objectContaining({ cameraFallbackResult: 'success', cameraPreviewSize: '720x1280' }));
+});
+
+it('tries sensor dimensions once when an Android portrait request is rejected', async () => {
+  const capture = await camera(1280, 720);
+  capture.applyConstraints.mockRejectedValueOnce(new DOMException('Unavailable', 'OverconstrainedError'));
+  await act(async () => { expect(await capture.start()).toBe(true); });
+  expect(capture.applyConstraints).toHaveBeenCalledTimes(2);
+  expect(capture.applyConstraints).toHaveBeenLastCalledWith({
+    width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 },
+  });
+  expect(getUserMedia).toHaveBeenCalledOnce();
+  expect(Recorder.starts).toBe(1);
 });
 
 it('keeps recording blocked when the fallback still returns a landscape frame', async () => {
@@ -97,11 +109,14 @@ it('keeps recording blocked when the fallback still returns a landscape frame', 
   capture.applyConstraints.mockImplementation(async () => {});
   await act(async () => {
     const started = capture.start();
-    await vi.advanceTimersByTimeAsync(2500);
+    await vi.advanceTimersByTimeAsync(5000);
     expect(await started).toBe(false);
   });
   expect(Recorder.starts).toBe(0);
-  expect(capture.applyConstraints).toHaveBeenCalledOnce();
+  expect(capture.applyConstraints).toHaveBeenCalledTimes(2);
+  expect(capture.applyConstraints).toHaveBeenLastCalledWith({
+    width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 },
+  });
   expect(capture.result.current.error).toContain('не отдаёт вертикальный кадр');
 });
 

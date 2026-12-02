@@ -56,22 +56,26 @@ export async function requestOrdinaryCamera(
     metrics.cameraAcquisitionMs = String(Math.round(performance.now() - started));
   }
 
-  if (!current()) {
+  try {
+    if (!current()) throw new DOMException('Camera session closed', 'AbortError');
+    const track = stream.getVideoTracks()[0];
+    const settings = track?.getSettings?.();
+    const actual = settings?.facingMode;
+    metrics.cameraFacingMode = actual === 'user' || actual === 'environment' ? actual : 'unknown';
+    const usedDeviceId = metrics.cameraAcquisition === 'device-exact';
+    const supported = requireFacing && !actual && !usedDeviceId
+      ? navigator.mediaDevices.getSupportedConstraints?.() : undefined;
+    if (!track || (requireFacing && actual && actual !== facing) || (supported && !supported.facingMode)
+      || (requireFacing && knownDeviceId && metrics.cameraAcquisition === 'device-exact'
+        && settings?.deviceId && settings.deviceId !== knownDeviceId)) {
+      throw new DOMException('Requested camera unavailable', 'OverconstrainedError');
+    }
+    if (actual === facing && settings?.deviceId && settings.deviceId !== 'default') {
+      knownDevices.set(facing, settings.deviceId);
+    }
+    return stream;
+  } catch (error) {
     stream.getTracks().forEach(track => track.stop());
-    throw new DOMException('Camera session closed', 'AbortError');
+    throw error;
   }
-  const track = stream.getVideoTracks()[0];
-  const settings = track?.getSettings?.();
-  const actual = settings?.facingMode;
-  metrics.cameraFacingMode = actual === 'user' || actual === 'environment' ? actual : 'unknown';
-  if (!track || (requireFacing && actual && actual !== facing)
-    || (requireFacing && knownDeviceId && metrics.cameraAcquisition === 'device-exact'
-      && settings?.deviceId && settings.deviceId !== knownDeviceId)) {
-    stream.getTracks().forEach(item => item.stop());
-    throw new DOMException('Requested camera unavailable', 'OverconstrainedError');
-  }
-  if (actual === facing && settings?.deviceId && settings.deviceId !== 'default') {
-    knownDevices.set(facing, settings.deviceId);
-  }
-  return stream;
 }

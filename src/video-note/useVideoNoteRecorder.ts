@@ -75,9 +75,10 @@ export function useVideoNoteRecorder(onRecorded?: (clip: VideoNoteRecording) => 
 
   const reportFailure = useCallback((
     code: VideoRecordingErrorCode, extra: VideoRecordingDiagnostic['device'] = {},
+    diagnosticProfile: VideoRecordingProfile = profile,
   ) => {
     const settings = cameraSettingsRef.current;
-    reportVideoRecordingFailure(code, profile, {
+    reportVideoRecordingFailure(code, diagnosticProfile, {
       cameraWidth: settings.width === undefined ? undefined : String(settings.width),
       cameraHeight: settings.height === undefined ? undefined : String(settings.height),
       cameraFrameRate: settings.frameRate === undefined ? undefined : String(settings.frameRate),
@@ -195,7 +196,9 @@ export function useVideoNoteRecorder(onRecorded?: (clip: VideoNoteRecording) => 
       catch (cause) {
         if (current()) {
           finishPreparation();
-          reportFailure('CAMERA_ACCESS_FAILED', { ...metrics, errorName: cause instanceof DOMException ? cause.name : 'unknown' });
+          reportFailure('CAMERA_ACCESS_FAILED', {
+            ...metrics, errorName: cause instanceof DOMException ? cause.name : 'unknown',
+          }, cameraOptions?.profile ?? profile);
           setError(withErrorCode(cameraError(cause), 'CAMERA_ACCESS_FAILED'));
           updateStatus('error');
         }
@@ -260,7 +263,9 @@ export function useVideoNoteRecorder(onRecorded?: (clip: VideoNoteRecording) => 
         } catch (cause) {
           if (!current()) return false;
           finishPreparation();
-          reportFailure('CAMERA_ACCESS_FAILED', { ...metrics, errorName: cause instanceof DOMException ? cause.name : 'unknown' });
+          reportFailure('CAMERA_ACCESS_FAILED', {
+            ...metrics, errorName: cause instanceof DOMException ? cause.name : 'unknown',
+          }, cameraOptions?.profile ?? profile);
           setError(withErrorCode(cameraError(cause), 'CAMERA_ACCESS_FAILED'));
           updateStatus('error');
           return false;
@@ -278,7 +283,7 @@ export function useVideoNoteRecorder(onRecorded?: (clip: VideoNoteRecording) => 
 
       if (!video || result === 'preview' || !hasCameraFrame(video, source) || liveStream(facing, requireFacing) !== source) {
         readyPreviewRef.current = null;
-        reportFailure('CAMERA_PREVIEW_NOT_READY', metrics);
+        reportFailure('CAMERA_PREVIEW_NOT_READY', metrics, orientation);
         discardCamera();
         setStream(null);
         setError(withErrorCode('Камера не передала изображение. Включите её повторно.', 'CAMERA_PREVIEW_NOT_READY'));
@@ -288,18 +293,17 @@ export function useVideoNoteRecorder(onRecorded?: (clip: VideoNoteRecording) => 
       if (result !== 'ready' || !matchesCameraOrientation(video, orientation)) {
         const direction = orientation === 'portrait' ? 'вертикальный' : 'горизонтальный';
         readyPreviewRef.current = null;
-        reportFailure('CAMERA_ORIENTATION', metrics);
+        reportFailure('CAMERA_ORIENTATION', metrics, orientation);
         setError(withErrorCode(`Камера Telegram не отдаёт ${direction} кадр. Можно выбрать готовое видео из галереи.`, 'CAMERA_ORIENTATION'));
         updateStatus('error');
         return false;
       }
       readyPreviewRef.current = { video, stream: source, orientation, width: video.videoWidth, height: video.videoHeight };
       if (permissionOnly) {
-        if (!warm) reportVideoRecordingFailure('CAMERA_PROFILE_READY', orientation, {
+        if (!warm) reportFailure('CAMERA_PROFILE_READY', {
           ...metrics, cameraWidth: String(cameraSettingsRef.current.width ?? video.videoWidth),
           cameraHeight: String(cameraSettingsRef.current.height ?? video.videoHeight),
-          cameraFrameRate: cameraSettingsRef.current.frameRate?.toString(),
-        });
+        }, orientation);
         updateStatus('idle');
         return false;
       }
@@ -349,7 +353,7 @@ export function useVideoNoteRecorder(onRecorded?: (clip: VideoNoteRecording) => 
       });
       if (ordinary) reportFailure('CAMERA_PROFILE_READY', {
         ...metrics, cameraStartMs: String(Math.round(performance.now() - started)),
-      });
+      }, cameraOptions?.profile ?? profile);
       const activeRecorder = recorder;
       const settings = source.getVideoTracks()[0]?.getSettings?.() ?? {};
       const chunks: Blob[] = [];

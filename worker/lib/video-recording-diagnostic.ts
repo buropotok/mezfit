@@ -68,7 +68,7 @@ function parseDiagnostic(raw: unknown): VideoRecordingDiagnostic | null {
     } else if (field === 'cameraAcquisition') {
       if (!['device-exact', 'facing-exact', 'facing-ideal', 'device-to-facing', 'reused'].includes(value)) continue;
     } else if (field === 'cameraRecovery') {
-      if (!['constraints-failed', 'orientation-mismatch'].includes(value)) continue;
+      if (!['constraints-failed', 'orientation-mismatch', 'sensor-dimensions'].includes(value)) continue;
     } else if (field === 'cameraInitialSize') {
       if (!/^\d{1,5}x\d{1,5}$/.test(value)) continue;
     } else if (/^camera(?:InitialFps|(?:Acquisition|FirstFrame|Negotiation|Ready|Start)Ms)$/.test(field)) {

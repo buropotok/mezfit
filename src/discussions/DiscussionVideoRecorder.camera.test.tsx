@@ -178,7 +178,7 @@ it('recovers the native portrait preview before recording when the rear HD strea
   fireEvent.loadedData(preview);
 
   await waitFor(() => expect(applyConstraints).toHaveBeenCalledExactlyOnceWith({
-    width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 },
+    width: { ideal: 720 }, height: { ideal: 1280 }, frameRate: { ideal: 30 },
   }));
   fireEvent.resize(preview);
   const shutter = await screen.findByRole('button', { name: 'Начать запись' });
