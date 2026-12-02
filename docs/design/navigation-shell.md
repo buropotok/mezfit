@@ -50,8 +50,11 @@ Browser Back, Telegram BackButton and the in-app Back `IdentityAction` must reso
 ### Shared avatar transition for discussion inbox
 
 When an already authorized discussion opens from its inbox row, `DiscussionsPage`
-passes the clicked contact Avatar's viewport rectangle and resolved image URL
+passes the visible contact Avatar's viewport rectangle and resolved image URL
 through the public `DiscussionAvatarFlightContext` to `NavigationShell`.
+In the grouped Coach training inbox this source is the corresponding client
+header, not the leaf. The exact leaf key still identifies the handoff. Inside
+a client's workspace the existing Navbar identity is reused without a clone.
 The shell owns a temporary, non-interactive UI Kit Avatar in a body portal;
 the native navbar switches to its existing labeled Avatar + title identity.
 `IdentityAction.avatarSlotRef` exposes target geometry without scraping
