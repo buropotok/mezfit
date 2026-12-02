@@ -24,3 +24,20 @@ export function groupDiscussionFeed<T extends DiscussionFeedRow>(rows: readonly 
   }
   return [...groups].map(([date, rows]) => ({ date, rows }));
 }
+
+const shortWeekdays = ['вс', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб'] as const;
+const shortMonths = ['янв.', 'февр.', 'мар.', 'апр.', 'мая', 'июн.', 'июл.', 'авг.', 'сент.', 'окт.', 'нояб.', 'дек.'] as const;
+
+/** Compact last-message time in the device calendar (Monday–Sunday). */
+export function discussionMessageDateLabel(instant: string, now = new Date()): string {
+  const date = new Date(instant);
+  if (!Number.isFinite(date.getTime())) return '';
+  const day = discussionLocalDate(date);
+  const today = discussionLocalDate(now);
+  const twoDigits = (value: number) => String(value).padStart(2, '0');
+  if (day === today) return twoDigits(date.getHours()) + ':' + twoDigits(date.getMinutes());
+  const monday = new Date(now);
+  monday.setDate(monday.getDate() - (monday.getDay() + 6) % 7);
+  if (day >= discussionLocalDate(monday) && day < today) return shortWeekdays[date.getDay()]!;
+  return twoDigits(date.getDate()) + ' ' + shortMonths[date.getMonth()];
+}
