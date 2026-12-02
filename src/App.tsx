@@ -597,6 +597,7 @@ function AppSession({ onSignedOut }: { onSignedOut: () => void }) {
           onAvatarProfileNavigate={openAvatarProfile}
           glassPreset={glassSettings.preset}
           glassOptics={glassSettings.optics}
+          glassBlur={glassSettings.blur}
           previewWidth={previewWidth}
         >
           {destination === 'training' && state.activeRole === 'coach' ? (
