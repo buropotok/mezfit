@@ -1,14 +1,17 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { MezfitCloudDatabase } from '../data/cloud/database';
-import { observeCoachDiscussionWorkoutLabels, type DiscussionWorkoutLabel } from '../data/cloud/discussion-workout-labels';
+import { discussionWorkoutGroupKey, observeCoachDiscussionWorkoutLabels, type DiscussionWorkoutLabel, type DiscussionWorkoutTarget } from '../data/cloud/discussion-workout-labels';
 
 const EMPTY_LABELS: ReadonlyMap<string, DiscussionWorkoutLabel> = new Map();
 
 export function useCoachDiscussionWorkoutLabels(db: MezfitCloudDatabase | undefined,
-  actor: string | undefined, enabled: boolean) {
+  actor: string | undefined, targets: readonly DiscussionWorkoutTarget[]) {
   const [revision, setRevision] = useState(0);
-  const scope = useMemo(() => enabled && db && actor ? { db, actor } : null,
-    [enabled, db, actor, revision]);
+  const readableTargets = targets.filter(target => target.workout.kind !== 'legacy-session');
+  const targetKey = JSON.stringify(readableTargets.map(target => discussionWorkoutGroupKey(target.realmId, target.workout)).sort());
+  // The key captures the entire typed target identity; new message previews do not restart this observer.
+  const scope = useMemo(() => readableTargets.length && db && actor ? { db, actor, targets: readableTargets } : null,
+    [targetKey, db, actor, revision]);
   const [snapshot, setSnapshot] = useState<{
     scope: NonNullable<typeof scope>;
     labels: ReadonlyMap<string, DiscussionWorkoutLabel>;
@@ -19,7 +22,7 @@ export function useCoachDiscussionWorkoutLabels(db: MezfitCloudDatabase | undefi
     let active = true;
     const fail = () => { if (active) setSnapshot({ scope, labels: EMPTY_LABELS, failed: true }); };
     try {
-      const subscription = observeCoachDiscussionWorkoutLabels(scope.db, scope.actor,
+      const subscription = observeCoachDiscussionWorkoutLabels(scope.db, scope.actor, scope.targets,
         labels => { if (active) setSnapshot({ scope, labels, failed: false }); }, fail);
       return () => { active = false; subscription.unsubscribe(); };
     } catch {
