@@ -22,7 +22,7 @@ import { DiscussionContactPicker, DiscussionsDestinationFab, DiscussionWorkspace
 import { useDiscussions, type DiscussionInboxRow } from './DiscussionsProvider';
 import { useDiscussionOrganization } from './useDiscussionOrganization';
 import { findDiscussionPeer, useFreeDiscussionCreation } from './useFreeDiscussionCreation';
-import { discussionDateLabel, discussionLocalDate, groupDiscussionFeed } from './feed-presentation';
+import { discussionDateLabel, discussionLocalDate, discussionMessageDateLabel, groupDiscussionFeed } from './feed-presentation';
 import { groupCoachTrainingDiscussions } from './coach-training-groups';
 import { CoachTrainingDiscussionInbox } from './CoachTrainingDiscussionInbox';
 import { useCoachDiscussionWorkoutLabels } from './useCoachDiscussionWorkoutLabels';
@@ -34,6 +34,14 @@ import './discussions-page.css';
 const entityActionLabels = {
   program: 'К программе', workout: 'К тренировке', exercise: 'К упражнению', set: 'К подходу',
 } satisfies Record<EntityDiscussionAnchor['kind'], string>;
+
+const discussionTypeBadges = {
+  workout: { label: 'Тренировка', color: 'blue' },
+  exercise: { label: 'Упражнение', color: 'green' },
+  set: { label: 'Подход', color: 'purple' },
+  program: { label: 'Программа', color: 'yellow' },
+  free: { label: 'Чат', color: 'gray' },
+} as const satisfies Record<DiscussionInboxRow['thread']['anchor']['kind'], { label: string; color: ComponentProps<typeof Badge>['color'] }>;
 
 type DiscussionMoveActions = ComponentProps<typeof DiscussionMoveMenu>['actions'] & {
   remove: (row: DiscussionInboxRow) => void;
@@ -68,9 +76,10 @@ function DiscussionInboxItem({ row, onOpen, onEntity, onOpenOrigin, onAvatarSour
 
   const kind = row.thread.anchor.kind;
   const entityAction = kind === 'free' ? undefined : entityActionLabels[kind];
+  const typeBadge = discussionTypeBadges[kind];
 
   return <ListItem
-    leading={<span ref={avatarRef} className="discussion-inbox__avatar-source"
+    leading={contextFirst ? <span className="discussion-inbox__group-icon" aria-hidden="true"><Icon name="messages" /></span> : <span ref={avatarRef} className="discussion-inbox__avatar-source"
       style={hiddenAvatarKey === key ? { visibility: 'hidden' } : undefined}>
       {row.contact ? <CloudContactAvatar contact={row.contact} onSourceChange={onSourceChange} /> : <Avatar name="Вы" />}
     </span>}
@@ -79,7 +88,10 @@ function DiscussionInboxItem({ row, onOpen, onEntity, onOpenOrigin, onAvatarSour
     subtitle={<span className="discussion-inbox__copy">
       {!contextFirst ? <Text variant="caption" className="discussion-inbox__ellipsis">{row.thread.derivedTitleSnapshot}</Text> : null}
       <Text variant="footnote" className="discussion-inbox__ellipsis">{row.latest?.text || (row.latest ? 'Вложение' : 'Сообщений пока нет')}</Text>
-      {row.latest ? <Text variant="caption"><time dateTime={row.latest.createdAt}>{new Date(row.latest.createdAt).toLocaleString('ru-RU', {
+      {contextFirst ? <span className="discussion-inbox__leaf-meta">
+        <Badge color={typeBadge.color} textVariant="caption" aria-label={`Тип обсуждения: ${typeBadge.label}`}>{typeBadge.label}</Badge>
+        {row.latest ? <Text variant="caption" className="discussion-inbox__leaf-date"><time dateTime={row.latest.createdAt}>{discussionMessageDateLabel(row.latest.createdAt)}</time></Text> : null}
+      </span> : row.latest ? <Text variant="caption"><time dateTime={row.latest.createdAt}>{new Date(row.latest.createdAt).toLocaleString('ru-RU', {
         day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit',
       })}</time></Text> : null}
     </span>}
@@ -99,11 +111,12 @@ function DiscussionInboxItem({ row, onOpen, onEntity, onOpenOrigin, onAvatarSour
       onOpen(row);
     }}
     trailingAction={entityAction || moveActions ? <>
-      {entityAction ? <Button rounded tonal inline aria-label={`${entityAction}: ${row.thread.derivedTitleSnapshot}`}
+      {!contextFirst && entityAction ? <Button rounded tonal inline aria-label={`${entityAction}: ${row.thread.derivedTitleSnapshot}`}
         onClick={() => onEntity(row)}><Text variant="caption">{entityAction}</Text></Button> : null}
-      {moveActions ? <DiscussionMoveMenu title={row.thread.derivedTitleSnapshot} free={kind === 'free' && row.thread.coachClientId !== null}
-        actions={moveActions} onMove={category => moveActions.move(row, category)}
-        onDelete={() => moveActions.remove(row)} /> : null}
+      {moveActions || (contextFirst && entityAction) ? <DiscussionMoveMenu title={row.thread.derivedTitleSnapshot} free={kind === 'free' && row.thread.coachClientId !== null}
+        actions={moveActions} onMove={moveActions ? category => moveActions.move(row, category) : undefined}
+        onDelete={moveActions ? () => moveActions.remove(row) : undefined}
+        entityAction={contextFirst && entityAction ? { label: entityAction, onSelect: () => onEntity(row) } : undefined} /> : null}
     </> : undefined}
   />;
 }
@@ -177,6 +190,10 @@ export function DiscussionsPage({ role, relationshipId, notificationMessageId, o
     const key = discussionAvatarFlightKey(row.thread.realmId, row.thread.anchorKey);
     setOpened(opened => opened?.kind === 'chat'
       && (opened.flightKey ?? discussionAvatarFlightKey(opened.row.thread.realmId, opened.row.thread.anchorKey)) === key
+      && opened.avatarSrc !== src ? { ...opened, avatarSrc: src } : opened);
+  }, []);
+  const syncGroupAvatarSource = useCallback((realmId: string, src: string | undefined) => {
+    setOpened(opened => opened?.kind === 'chat' && opened.row.thread.realmId === realmId
       && opened.avatarSrc !== src ? { ...opened, avatarSrc: src } : opened);
   }, []);
   const activeRow = opened ? inbox.rows.find(row => row.thread.anchorKey === opened.row.thread.anchorKey
@@ -472,9 +489,8 @@ export function DiscussionsPage({ role, relationshipId, notificationMessageId, o
     document.addEventListener('visibilitychange', tick);
     return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', tick); };
   }, []);
-  const openChat = async (row: DiscussionInboxRow) => {
+  const openChat = async (row: DiscussionInboxRow, origin: AvatarFlightOrigin | null = capturedOrigin.current, avatarSrc = origin?.avatar.src) => {
     if (!cloud) return;
-    const origin = capturedOrigin.current;
     cancelPendingOpen();
     const generation = request.current;
     setOpenError('');
@@ -487,7 +503,7 @@ export function DiscussionsPage({ role, relationshipId, notificationMessageId, o
         : await repository.ensureEntityThread(row.thread.anchor, row.thread.derivedTitleSnapshot);
       if (generation === request.current) {
         if (origin?.key === discussionAvatarFlightKey(row.thread.realmId, row.thread.anchorKey)) avatarFlight.begin(origin);
-        setOpened({ row: { ...row, thread }, kind: 'chat', parent, avatarSrc: origin?.avatar.src, flightKey: origin?.key });
+        setOpened({ row: { ...row, thread }, kind: 'chat', parent, avatarSrc, flightKey: origin?.key });
       }
     } catch {
       if (generation === request.current) setOpenError('Не удалось открыть обсуждение. Повторите нажатие.');
@@ -626,7 +642,10 @@ export function DiscussionsPage({ role, relationshipId, notificationMessageId, o
       <CoachTrainingDiscussionInbox groups={trainingGroups} relationshipId={relationshipId} limit={limit}
         expanded={expandedGroups} onToggle={toggleTrainingGroup} labels={workoutLabels.labels}
         clientLimits={clientLimits} onMoreClient={showMoreClient}
-        renderRow={row => <DiscussionInboxItem key={row.thread.id} row={row} contextFirst {...listActions} />} />
+        onOpen={(row, origin, src) => { void openChat(row, origin, src); }}
+        onAvatarSourceChange={syncGroupAvatarSource} hiddenAvatarKey={listActions.hiddenAvatarKey}
+        workspaceAvatarSrc={parent?.identity?.avatar?.src}
+        renderRow={(row, onOpen) => <DiscussionInboxItem key={row.thread.id} row={row} contextFirst {...listActions} onOpen={onOpen} />} />
     </> : <DiscussionInboxList rows={rows.slice(0, limit)} {...listActions} />}
     {visibleCount > limit ? <Button rounded tonal onClick={() => { cancelPendingOpen(); setLimit(value => value + 50); }}><Text>Показать ещё</Text></Button> : null}
     {organizationDiagnostics.size > 0 ? <div className="stack" role="status">
