@@ -524,12 +524,15 @@ export function DiscussionsPage({ role, relationshipId, notificationMessageId, o
   const workspaceGroup = relationshipId ? trainingGroups.find(group => group.key === relationshipId) : undefined;
   const trainingCount = relationshipId ? (workspaceGroup?.workouts.length ?? 0) + (workspaceGroup?.other.length ?? 0) : trainingGroups.length;
   const visibleCount = groupedTraining ? trainingCount : rows.length;
-  const workoutLabels = useCoachDiscussionWorkoutLabels(db, actorId,
-    groupedTraining && trainingGroups.some(group => group.workouts.length > 0));
   const expandedGroups = trainingExpansion?.scope === categoryScope ? trainingExpansion.keys : new Set<string>();
   const clientLimitScope = useMemo(() => ({}), [categoryScope, activeTab, from, to, clientUserIds]);
   const [trainingClientLimits, setTrainingClientLimits] = useState<{ scope: object; limits: ReadonlyMap<string, number> } | null>(null);
   const clientLimits = trainingClientLimits?.scope === clientLimitScope ? trainingClientLimits.limits : new Map<string, number>();
+  const visibleWorkoutTargets = (relationshipId ? (workspaceGroup ? [workspaceGroup] : [])
+    : trainingGroups.slice(0, limit).filter(group => expandedGroups.has('client:' + group.key)))
+    .flatMap(group => group.workouts.slice(0, relationshipId ? limit : clientLimits.get(group.key) ?? 50)
+      .map(workout => ({ realmId: group.key, workout: workout.workout })));
+  const workoutLabels = useCoachDiscussionWorkoutLabels(db, actorId, visibleWorkoutTargets);
   const showMoreClient = (key: string) => {
     cancelPendingOpen();
     setTrainingClientLimits(previous => {
