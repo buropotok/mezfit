@@ -8,6 +8,7 @@ on:
       - "src/ui/GlassSurface.css"
       - "src/ui/glassMaterial.ts"
       - "src/ui/liquidPopoverGeometry.ts"
+      - "src/ui/liquidPopoverCanvas.ts"
       - ".github/workflows/check-mezfit-access-page.yml"
       - ".github/workflows/deploy-mezfit-entry.yml"
       - "tools/yandex-infrastructure/web_hosting.py"
