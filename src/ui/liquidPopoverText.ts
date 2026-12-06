@@ -10,6 +10,16 @@ export function paintLiquidPopoverText(
   const node = element.firstChild;
   if (!node) return true;
   if (node.nodeType !== Node.TEXT_NODE) return false;
+  return paintLiquidPopoverTextNode(context, element, node, bounds);
+}
+
+/** Use the native inline layout for a text node inside a measured control or label. */
+export function paintLiquidPopoverTextNode(
+  context: CanvasRenderingContext2D,
+  element: HTMLElement,
+  node: Node,
+  bounds: Pick<DOMRect, 'left' | 'top'>,
+): boolean {
   const text = node.textContent ?? '';
   const style = getComputedStyle(element);
   context.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
