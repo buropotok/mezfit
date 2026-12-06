@@ -2,14 +2,17 @@ import { internalUserIdFromCloudId } from '../../shared/approved-relationship';
 import { DiscussionsPage } from '../discussions/DiscussionsPage';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
+  createBrowserInvitation,
   createClientInvite,
+  revokeBrowserInvitation,
   createCoachProgram,
   resetTestClientRelationship,
   type ProgramListItem,
 } from '../api';
-import { useNavigationBackTransition, useNavigationFloatingAction, type AppDestination, type NavigationContext } from '../NavigationShell';
+import { useNavigationBackTransition, useNavigationFloatingAction, type AppDestination, type NavigationContext, type NavigationFloatingAction } from '../NavigationShell';
 import { Button, List, ListItem, MezfitDialog, MezfitDialogButton, Text } from '../ui';
 import { CoachInviteDialog } from './CoachInviteDialog';
+import { BrowserInviteRevokeDialog } from './BrowserInviteRevokeDialog';
 import { PublishedUserProfile } from '../profile/PublishedUserProfile';
 import { ProfileDataProvider } from '../profile/ProfileDataProvider';
 import { ProfileWorkoutTimeline } from '../profile/ProfileWorkoutTimeline';
@@ -30,6 +33,7 @@ import { CLOUD_PROGRAM_MANAGEMENT_ENABLED } from '../data/cloud/program-manageme
 import type { CloudTrainingPlanRow } from '../data/cloud/database';
 import { TodayPage } from '../schedule/TodayPage';
 import { ProgramsPage, type ProgramCreationDraft } from './ProgramsPage';
+import { UserProfileRepository } from '../data/cloud/user-profile';
 
 const coachPlaceholderCopy: Partial<Record<AppDestination, { title: string; text: string }>> = {
   analytics: { title: 'Аналитика', text: 'Здесь появятся аналитика клиентов, тренировок и нагрузки.' },
@@ -57,6 +61,7 @@ function ClientDirectory({
   onRetry,
   onSelect,
   onAdd,
+  onRevoke,
   busy = false,
   presentation = 'selection',
   browserSession = false,
@@ -66,16 +71,19 @@ function ClientDirectory({
   onRetry?: () => void;
   onSelect: (client: CloudContact) => void;
   onAdd?: () => void;
+  onRevoke?: () => void;
   busy?: boolean;
   presentation?: 'selection' | 'contacts';
   browserSession?: boolean;
 }) {
-  const floatingAction = useMemo(() => onAdd ? {
-    label: 'Добавить клиента',
-    onClick: onAdd,
-    disabled: busy,
-    icon: 'user-plus' as const,
-  } : null, [onAdd, busy]);
+  const floatingAction = useMemo<NavigationFloatingAction | null>(() => {
+    if (!onAdd) return null;
+    const base = { label: 'Добавить клиента', icon: 'user-plus' as const, disabled: busy };
+    return onRevoke ? { ...base, popoverItems: [
+      { id: 'create-web-invite', label: 'Пригласить клиента', onSelect: onAdd },
+      { id: 'revoke-web-invite', label: 'Отозвать приглашение', onSelect: onRevoke },
+    ] } : { ...base, onClick: onAdd };
+  }, [onAdd, onRevoke, busy]);
   useNavigationFloatingAction('clients', floatingAction);
 
   return (
@@ -90,7 +98,7 @@ function ClientDirectory({
         ) : clients === null ? <p className="directory-message">Загружаем клиентов…</p> : clients.length === 0 ? (
           <div className="empty-state directory-empty">
             <Text variant="headline">Пока нет клиентов</Text>
-            <Text>{browserSession ? 'Приглашения доступны через Telegram.' : 'Создайте персональную ссылку и отправьте её клиенту в Telegram.'}</Text>
+            <Text>{browserSession ? 'Создайте ссылку и поделитесь ею с клиентами.' : 'Создайте персональную ссылку и отправьте её клиенту в Telegram.'}</Text>
           </div>
         ) : presentation === 'contacts' ? (
           <CloudContactsList contacts={clients} onSelect={onSelect} />
@@ -154,8 +162,19 @@ export function CoachShell({ initData, actor, destination, requestedAvatarClient
   const [programDetailNavigation, setProgramDetailNavigation] = useState<NavigationContext | null>(null);
   const [selectedCloudProgram, setSelectedCloudProgram] = useState<CloudTrainingPlanRow | null>(null);
   const [inviteUrl, setInviteUrl] = useState<string | null>(null);
+  const [revokeDialogOpen, setRevokeDialogOpen] = useState(false);
+  const openRevokeDialog = useCallback(() => setRevokeDialogOpen(true), []);
   const message = cloudConnections?.status === 'error' ? cloudConnections.error : '';
   const [inviteError, setInviteError] = useState('');
+  const inviteRequest = useRef<AbortController | null>(null);
+  const isBrowser = cloudConnections?.browserSession === true;
+  const browserProfile = useMemo(() => isBrowser && cloudConnections
+    ? new UserProfileRepository(cloudConnections.db, cloudConnections.actorUserId)
+    : null, [isBrowser, cloudConnections?.db, cloudConnections?.actorUserId]);
+  useEffect(() => () => {
+    inviteRequest.current?.abort();
+    inviteRequest.current = null;
+  }, [initData, browserProfile]);
   const [busy, setBusy] = useState(false);
   const [programDraft, setProgramDraft] = useState<ProgramCreationDraft | null>(null);
   const [selectingProgramClient, setSelectingProgramClient] = useState(false);
@@ -180,18 +199,34 @@ export function CoachShell({ initData, actor, destination, requestedAvatarClient
   }, [cloudConnections]);
 
   const createInvite = useCallback(async () => {
-    if (!initData) return;
+    if ((!initData && !browserProfile) || inviteRequest.current) return;
+    const request = new AbortController();
+    inviteRequest.current = request;
     setBusy(true);
     setInviteError('');
     try {
-      const result = await createClientInvite(initData);
-      setInviteUrl(result.telegramUrl);
+      let url: string;
+      if (browserProfile) {
+        const profile = await browserProfile.readOwn();
+        if (request.signal.aborted) return;
+        const name = [profile?.firstName, profile?.lastName].filter(Boolean).join(' ')
+          .replace(/[\p{Cc}\p{Bidi_Control}]/gu, '').trim().slice(0, 120).trim();
+        url = await createBrowserInvitation(name || 'Тренер Mezfit', request.signal);
+      } else {
+        url = (await createClientInvite(initData)).telegramUrl;
+      }
+      if (!request.signal.aborted) setInviteUrl(url);
     } catch (error) {
-      setInviteError(error instanceof Error ? error.message : 'Не удалось создать приглашение');
+      if (!request.signal.aborted) {
+        setInviteError(error instanceof Error ? error.message : 'Не удалось создать приглашение');
+      }
     } finally {
-      setBusy(false);
+      if (inviteRequest.current === request) {
+        inviteRequest.current = null;
+        setBusy(false);
+      }
     }
-  }, [initData]);
+  }, [initData, browserProfile]);
 
   const confirmTestReset = useCallback(async () => {
     const target = resetTarget;
@@ -231,7 +266,10 @@ export function CoachShell({ initData, actor, destination, requestedAvatarClient
   }, []);
 
   useEffect(() => {
-    if (destination !== 'clients' && !resetBusy) setResetTarget(null);
+    if (destination !== 'clients') {
+      if (!resetBusy) setResetTarget(null);
+      setRevokeDialogOpen(false);
+    }
   }, [destination, resetBusy]);
 
   useEffect(() => {
@@ -549,13 +587,17 @@ export function CoachShell({ initData, actor, destination, requestedAvatarClient
           setClientSelectedProgram(null);
           setClientProgramDetailNavigation(null);
         }}
-        onAdd={cloudConnections?.browserSession ? undefined : createInvite}
+        onAdd={createInvite}
+        onRevoke={isBrowser ? openRevokeDialog : undefined}
         browserSession={cloudConnections?.browserSession}
         busy={busy}
         presentation="contacts"
       />
 
-      <CoachInviteDialog url={inviteUrl} onClose={() => setInviteUrl(null)} />
+      <CoachInviteDialog url={inviteUrl} onClose={() => setInviteUrl(null)}
+        onRevoke={isBrowser && inviteUrl ? () => revokeBrowserInvitation(new URL(inviteUrl).hash.slice(1)) : undefined} />
+
+      {revokeDialogOpen && <BrowserInviteRevokeDialog onClose={() => setRevokeDialogOpen(false)} />}
 
       {inviteError ? <p className="inline-message" role="alert">{inviteError}</p> : null}
       {resetError ? <div className="stack">

@@ -244,6 +244,8 @@ Invitation links are reusable until revoked. Worker validates the invitation, ve
 
 Privileged REST endpoints require server-side authorization, input validation, safe error contracts and appropriate idempotency. Confirm exact API/role semantics with the chosen Dexie Cloud version before implementation; never assume arbitrary backend business transactions are automatically atomic.
 
+The independent password-first web entry uses the same Dexie Cloud relationship realm and membership contracts through the private Yandex Browser Auth invitation route. [Web invitations](web-invitations.md) specifies the isolated invitation metadata and protected rollout.
+
 ### Structural authorization versus local business validation
 
 Server authorization checks identity, realm/relationship boundaries and immutable

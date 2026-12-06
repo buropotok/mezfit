@@ -21,6 +21,7 @@ const LOGIN_URL_HOST = 'mezfit.online';
 const LOGIN_URL_TTL = 120;
 const LOGIN_URL_PURPOSE = 'telegram-login-url';
 const PASSWORD_LOGIN_PATH = '/auth/password/login';
+const WEB_INVITE_PATH = '/api/browser-invitations';
 const PASSWORD_BODY_LIMIT = 1024;
 const PASSWORD_VERIFIER = /^\$argon2id\$v=19\$m=19456,t=2,p=1\$([A-Za-z0-9+/]{22})\$([A-Za-z0-9+/]{43})$/;
 const DEXIE_TOKEN_PATH = '/api/dexie-cloud/tokens';
@@ -1111,17 +1112,37 @@ async function telegramLoginUrl(event, context, config, host) {
   }, config.key, now)]);
 }
 
+async function webInvitation(event, config, host) {
+  if (host !== 'mezfit.online' || !checkOrigin(event, host)) {
+    return json(403, { error: 'ORIGIN_MISMATCH' });
+  }
+  const input = popupPayload(event, 1024);
+  if (!input) return json(400, { error: 'INVALID_REQUEST' });
+  // An ordinary auth package has no invitation bundle or membership credentials.
+  let invitations;
+  try {
+    invitations = require('./web-invitations.cjs');
+  } catch {
+    return json(503, { error: 'WEB_INVITE_UNAVAILABLE' });
+  }
+  const actor = passwordSession(event, config, host, epoch());
+  const result = await invitations.handleWebInvitation(input, actor, process.env);
+  return json(result.status, result.body);
+}
+
 async function handleBrowserRequest(event, context, readAccount, readPasswordAccount = readYdbPasswordAccount) {
   const isPasswordLogin = event.path === PASSWORD_LOGIN_PATH;
   if (isPasswordLogin && !passwordAuthEnabled()) return json(404, { error: 'NOT_FOUND' });
   const isTokenRoute = event.path === DEXIE_TOKEN_PATH;
   const isMediaRoute = event.path === DISCUSSION_MEDIA_PATH;
+  const isWebInvite = event.path === WEB_INVITE_PATH;
   const isLoginUrl = event.path === LOGIN_URL_PATH;
   if (browserPasswordOnly() && (isLoginUrl || event.path === '/auth/start' || event.path === '/auth/callback')) {
     return json(410, { error: 'TELEGRAM_BROWSER_LOGIN_RETIRED' });
   }
-  const sessionOnly = isPasswordLogin || isTokenRoute || isMediaRoute || event.path === '/auth/session' || event.path === '/auth/logout';
+  const sessionOnly = isPasswordLogin || isTokenRoute || isMediaRoute || isWebInvite || event.path === '/auth/session' || event.path === '/auth/logout';
   const method = event.httpMethod;
+  if (isWebInvite && method !== 'POST') return json(405, { error: 'METHOD_NOT_ALLOWED' });
   if ((isTokenRoute || isMediaRoute) && method !== 'POST') {
     return tokenError(405, 'METHOD_NOT_ALLOWED', 'Method not allowed');
   }
@@ -1131,6 +1152,7 @@ async function handleBrowserRequest(event, context, readAccount, readPasswordAcc
       : isLoginUrl ? sessionConfiguration() : configuration();
   } catch {
     if (isTokenRoute) return tokenError(503, 'DEXIE_CLOUD_UNAVAILABLE', 'Cloud authentication is not configured');
+    if (isWebInvite) return json(503, { error: 'WEB_INVITE_UNAVAILABLE' });
     if (isMediaRoute) return tokenError(503, 'MEDIA_UNAVAILABLE', 'Media authentication is not configured');
     return json(503, { error: isPasswordLogin ? 'ACCOUNT_IDENTITY_UNAVAILABLE' : 'TELEGRAM_LOGIN_NOT_CONFIGURED' });
   }
@@ -1150,6 +1172,8 @@ async function handleBrowserRequest(event, context, readAccount, readPasswordAcc
         : json(405, { error: 'METHOD_NOT_ALLOWED' });
     case DEXIE_TOKEN_PATH:
       return dexieTokens(event, config, host);
+    case WEB_INVITE_PATH:
+      return webInvitation(event, config, host);
     case DISCUSSION_MEDIA_PATH:
       return discussionMedia(event, config, host);
     case '/auth/start':

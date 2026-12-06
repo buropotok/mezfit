@@ -28,6 +28,10 @@ jobs:
       - name: Verify Telegram JWKS mirror Worker contracts
         run: node --test tools/jwks-mirror/*.node-contract.mjs
       - run: npm ci
+      - name: Verify the private browser invitations bundle
+        run: |
+          node_modules/.bin/esbuild worker/lib/dexie-cloud-web-invitations.ts --bundle --target=node22 --platform=node --format=cjs --outfile="$RUNNER_TEMP/web-invitations.cjs"
+          node -e 'if (typeof require(process.argv[1]).handleWebInvitation !== "function") process.exit(1)' "$RUNNER_TEMP/web-invitations.cjs"
       # Limit competing Vitest workers on shared CI runners without changing test timeouts or assertions.
       - run: npm test -- --maxWorkers=4
       - run: npm run typecheck

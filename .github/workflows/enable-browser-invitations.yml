@@ -1,0 +1,137 @@
+name: Configure browser invitations
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Preview, enable, or roll back browser invitations
+        type: choice
+        options: [preview, enable, rollback]
+        default: preview
+        required: true
+      confirm:
+        description: ENABLE_BROWSER_INVITATIONS or ROLLBACK_BROWSER_INVITATIONS
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  schema:
+    if: >-
+      github.repository == 'buropotok/mezfit' &&
+      github.ref == 'refs/heads/main' &&
+      github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner &&
+      (inputs.operation == 'preview' ||
+       (inputs.operation == 'enable' && inputs.confirm == 'ENABLE_BROWSER_INVITATIONS'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: dexie-production
+    concurrency:
+      group: dexie-public-catalogue-publishing
+      cancel-in-progress: false
+    env:
+      DEXIE_SCHEMA_TARGET: web_invitations
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Require current main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: test "$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq '.commit.sha')" = "$GITHUB_SHA"
+      - name: Prepare isolated Dexie Cloud CLI configuration
+        env:
+          DEXIE_CLOUD_WRITE_KEY: ${{ secrets.DEXIE_CLOUD_WRITE_KEY }}
+        run: node tools/dexie-schema/manage.mjs prepare
+      - name: Inspect schema and roles and plan exact additive import
+        id: schema
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/dexie-schema-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          npx --yes --package=dexie-cloud@3.0.7 -- dexie-cloud export --schema before-schema.json
+          npx --yes --package=dexie-cloud@3.0.7 -- dexie-cloud export --roles before-roles.json
+          cd "$GITHUB_WORKSPACE"
+          node tools/dexie-schema/manage.mjs plan
+      - name: Apply only the missing invitation metadata table and verify readback
+        if: inputs.operation == 'enable'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MISSING_COUNT: ${{ steps.schema.outputs.missing_count }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq '.commit.sha')" = "$GITHUB_SHA"
+          cd "$RUNNER_TEMP/dexie-schema-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          if [[ "$MISSING_COUNT" == 1 ]]; then
+            npm_dexie=(npx --yes --package=dexie-cloud@3.0.7 -- dexie-cloud)
+            "${npm_dexie[@]}" export --schema current-schema.json
+            "${npm_dexie[@]}" export --roles current-roles.json
+            python3 -c 'import json; from pathlib import Path; f = lambda n: json.loads(Path(n).read_text()); assert f("before-schema.json") == f("current-schema.json") and f("before-roles.json")["roles"] == f("current-roles.json")["roles"]'
+            "${npm_dexie[@]}" import schema-only-import.json
+          else
+            test "$MISSING_COUNT" = 0
+          fi
+          npx --yes --package=dexie-cloud@3.0.7 -- dexie-cloud export --schema after-schema.json
+          npx --yes --package=dexie-cloud@3.0.7 -- dexie-cloud export --roles after-roles.json
+          cd "$GITHUB_WORKSPACE"
+          node tools/dexie-schema/manage.mjs verify
+      - name: Remove temporary credentials and exports
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/dexie-schema-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+
+  gateway:
+    needs: schema
+    if: >-
+      always() && !cancelled() &&
+      github.repository == 'buropotok/mezfit' &&
+      github.ref == 'refs/heads/main' &&
+      github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner &&
+      (needs.schema.result == 'success' ||
+       (inputs.operation == 'rollback' && inputs.confirm == 'ROLLBACK_BROWSER_INVITATIONS'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    concurrency:
+      group: mezfit-yandex-web-gateway
+      cancel-in-progress: false
+      queue: max
+    env:
+      OPERATION: ${{ inputs.operation }}
+      CONFIRMATION: ${{ inputs.confirm }}
+      YC_FOLDER_ID: ${{ vars.YC_FOLDER_ID }}
+      YC_DEPLOY_SA_ID: ${{ vars.YC_DEPLOY_SA_ID }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        if: inputs.operation != 'rollback'
+        with:
+          node-version: 22
+          cache: npm
+      - name: Bundle the existing Dexie Cloud provisioner for the private function
+        if: inputs.operation != 'rollback'
+        run: |
+          npm ci
+          node_modules/.bin/esbuild worker/lib/dexie-cloud-web-invitations.ts --bundle --target=node22 --platform=node --format=cjs --outfile="$RUNNER_TEMP/web-invitations.cjs"
+      - name: Require current main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: test "$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq '.commit.sha')" = "$GITHUB_SHA"
+      - name: Acquire short-lived Yandex token
+        id: yc_iam
+        uses: docker://ghcr.io/yc-actions/yc-iam-token-fed:1.0.0
+        with:
+          yc-sa-id: ${{ vars.YC_DEPLOY_SA_ID }}
+      - name: Reconcile and verify the exact browser invitations route
+        env:
+          YC_IAM_TOKEN: ${{ steps.yc_iam.outputs.token }}
+        run: python3 tools/yandex-infrastructure/deploy_browser_invitations.py "$OPERATION"

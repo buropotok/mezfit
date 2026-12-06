@@ -1,8 +1,8 @@
 @import '../ui/html-entry/entry.css';
 
 #browser-entry { display: none; }
-[data-browser-entry] #browser-entry { display: grid; }
-[data-browser-entry] #root { visibility: hidden; }
+[data-browser-entry]:not([data-browser-invite]) #browser-entry { display: grid; }
+[data-browser-entry]:not([data-browser-invite]) #root { visibility: hidden; }
 
 #browser-entry [role="alert"] { color: #ffc9cb; }
 

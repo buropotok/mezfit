@@ -3,6 +3,13 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="referrer" content="strict-origin-when-cross-origin" />
+    <script>
+      if (/^\/invite(?:\/|$)/.test(window.location.pathname)) {
+        var policy = document.querySelector('meta[name=referrer]');
+        if (policy) policy.setAttribute('content', 'strict-origin');
+      }
+    </script>
     <meta name="theme-color" content="#101114" />
     <title>Mezfit</title>
     <link rel="stylesheet" href="/src/auth/browserEntry.css" />
@@ -333,6 +340,7 @@
                 class="liquid-entry__action liquid-entry__action--primary type-body">Войти</button>
               <button id="browser-entry-toggle" type="button" class="liquid-entry__action type-body">Зарегистрироваться</button>
             </form>
+            <button id="browser-entry-invite-back" type="button" class="liquid-entry__action type-body" hidden>Вернуться к приглашению</button>
           </div>
         </section>
         <noscript><p class="liquid-entry__status type-body">Чтобы войти в Mezfit, включите JavaScript.</p></noscript>

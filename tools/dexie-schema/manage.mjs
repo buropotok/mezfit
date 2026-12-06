@@ -19,7 +19,7 @@ function fail(message) { throw new Error(message); }
 export function validateManifest(value, target = 'workout_v4') {
   const expected = target === 'workout_v4'
     ? Object.fromEntries(EXPECTED_TABLES.map(name => [name, '@id']))
-    : null;
+    : target === 'web_invitations' ? { webInvitations: 'id' } : null;
   if (!expected || !record(value) || Object.keys(value).join(',') !== 'schema'
     || !record(value.schema) || Object.keys(value.schema).length !== Object.keys(expected).length
     || Object.entries(expected).some(([name, key]) => value.schema[name] !== key)) {
@@ -49,6 +49,9 @@ export function verifyAdditiveSchema(manifest, before, after, rolesBefore, roles
     if (!Object.hasOwn(after.schema, name) || after.schema[name] !== value) {
       fail('UNEXPECTED_SCHEMA_CHANGE');
     }
+  }
+  if (target === 'web_invitations' && !isDeepStrictEqual(after.schema, { ...before.schema, ...manifest.schema })) {
+    fail('UNEXPECTED_SCHEMA_CHANGE');
   }
   if (before.sealed !== after.sealed) fail('SCHEMA_SEAL_CHANGED');
   if (!record(rolesBefore) || !record(rolesBefore.roles)
@@ -119,11 +122,16 @@ async function main() {
   }
 
   const target = process.env.DEXIE_SCHEMA_TARGET || 'workout_v4';
-  if (target !== 'workout_v4') fail('INVALID_SCHEMA_TARGET');
-  const manifest = await load('cloud/schema-workout-foundation.json');
+  const manifests = {
+    workout_v4: 'cloud/schema-workout-foundation.json',
+    web_invitations: 'cloud/schema-web-invitations.json',
+  };
+  if (!Object.hasOwn(manifests, target)) fail('INVALID_SCHEMA_TARGET');
+  const manifest = await load(manifests[target]);
   if (mode === 'plan') {
     const remote = await load(join(directory, 'before-schema.json'));
     const plan = planAdditiveSchema(manifest, remote, target);
+    if (target === 'web_invitations' && remote.sealed === true && plan.addedNames.length) fail('SCHEMA_SEALED');
     await writeFile(join(directory, 'schema-only-import.json'),
       JSON.stringify({ schema: plan.missing }), { flag: 'wx', mode: 0o600 });
     if (!process.env.GITHUB_OUTPUT) fail('GITHUB_OUTPUT_REQUIRED');
