@@ -23,16 +23,44 @@ SECRET_KEYS = {
     "client_secret": "DEXIE_CLOUD_MEMBERSHIP_CLIENT_SECRET",
 }
 CONFIRM = {"enable": "ENABLE_BROWSER_INVITATIONS", "rollback": "ROLLBACK_BROWSER_INVITATIONS"}
+BOOTSTRAP_REQUIRED = (
+    "Missing invitation membership credentials. Configure the existing GitHub Actions secrets "
+    "DEXIE_CLOUD_MEMBERSHIP_CLIENT_ID and DEXIE_CLOUD_MEMBERSHIP_CLIENT_SECRET."
+)
 
 
-def membership_secret(api, folder, runtime_id, *, apply):
+def membership_secret(api, folder, runtime_id, *, apply, expected=None):
     secret = find(api, LOCKBOX, folder, "secrets", SECRET_NAME)
-    current = secret.get("currentVersion") if secret else None
-    if (not secret or not resource_id(secret.get("id")) or secret.get("status") != "ACTIVE"
+    if not secret:
+        if not apply:
+            return None
+        if expected is not None:
+            raise WebHostingError("Invitation membership secret changed during deployment.")
+        entries = [{"key": key, "textValue": os.environ.get(name, "")}
+                   for key, name in SECRET_KEYS.items()]
+        if not all(entry["textValue"].strip() for entry in entries):
+            raise WebHostingError(BOOTSTRAP_REQUIRED)
+        label = "Create protected invitation membership Lockbox secret"
+        created = await_operation(api, api(LOCKBOX, label, {
+            "folderId": folder, "name": SECRET_NAME, "deletionProtection": True,
+            "createVersion": True, "versionPayloadEntries": entries,
+        }), label)
+        secret = find(api, LOCKBOX, folder, "secrets", SECRET_NAME)
+        if not secret or not resource_id(created.get("id")) or secret.get("id") != created["id"]:
+            raise WebHostingError("New invitation membership Lockbox secret failed metadata readback.")
+
+    current = secret.get("currentVersion")
+    keys = current.get("payloadEntryKeys") if isinstance(current, dict) else None
+    if (not resource_id(secret.get("id")) or secret.get("status") != "ACTIVE"
             or secret.get("deletionProtection") is not True or not isinstance(current, dict)
             or not resource_id(current.get("id")) or current.get("status") != "ACTIVE"
-            or current.get("secretId") != secret["id"] or set(current.get("payloadEntryKeys", [])) != set(SECRET_KEYS)):
+            or current.get("secretId") != secret["id"] or not isinstance(keys, list)
+            or len(keys) != len(SECRET_KEYS) or any(key not in keys for key in SECRET_KEYS)):
         raise WebHostingError("Expected a protected active mezfit-browser-invitation-membership Lockbox secret.")
+    bindings = [{"id": secret["id"], "versionId": current["id"], "key": key, "environmentVariable": env}
+                for key, env in SECRET_KEYS.items()]
+    if apply and expected is not None and bindings != expected:
+        raise WebHostingError("Invitation membership secret changed during deployment.")
     binding = {"roleId": RUNTIME_PAYLOAD_ROLE, "subject": {"type": "serviceAccount", "id": runtime_id}}
     current_bindings = access_bindings(api, secret["id"])
     if current_bindings not in ([], [binding]):
@@ -44,8 +72,7 @@ def membership_secret(api, folder, runtime_id, *, apply):
         }), label)
     if apply and access_bindings(api, secret["id"]) != [binding]:
         raise WebHostingError("Invitation membership secret grant failed exact readback.")
-    return [{"id": secret["id"], "versionId": current["id"], "key": key, "environmentVariable": env}
-            for key, env in SECRET_KEYS.items()]
+    return bindings
 
 
 def invitation_version(baseline, function_id, runtime_id, bindings, fingerprint):
@@ -126,12 +153,19 @@ def main():
     bindings = membership_secret(api, folder, runtime_id, apply=False)
     bundle = Path(os.environ["RUNNER_TEMP"]) / "web-invitations.cjs"
     content, fingerprint = source_package(extra_files=(bundle,))
-    fields = invitation_version(baseline, function_id, runtime_id, bindings, fingerprint)
+    fields = invitation_version(baseline, function_id, runtime_id, bindings or [], fingerprint)
     if action == "preview":
-        print("Verified Browser Auth baseline and membership Lockbox metadata. No Yandex changes applied.")
+        if bindings is None:
+            if os.environ.get("INVITATION_MEMBERSHIP_BOOTSTRAP_READY") != "true":
+                raise WebHostingError(BOOTSTRAP_REQUIRED)
+            print("Enable will create the protected membership secret using the existing GitHub Actions secrets.")
+        else:
+            print("Enable will reuse the validated invitation membership Lockbox secret.")
+        print("Verified Browser Auth baseline. No Yandex changes applied.")
         return
-    if membership_secret(api, folder, runtime_id, apply=True) != bindings:
-        raise WebHostingError("Invitation membership secret changed during deployment.")
+    current_bindings = membership_secret(api, folder, runtime_id, apply=True, expected=bindings)
+    if bindings is None:
+        fields = invitation_version(baseline, function_id, runtime_id, current_bindings, fingerprint)
     previous = select_tagged_version(versions, WEB_INVITATION_TAG)
     candidate, _ = prepare_browser_version(api, function_id, fields, content, WEB_INVITATION_TAG, versions, folder=folder)
     fresh = function_version_list(api, function_id)

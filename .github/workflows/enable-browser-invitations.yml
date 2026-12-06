@@ -134,4 +134,7 @@ jobs:
       - name: Reconcile and verify the exact browser invitations route
         env:
           YC_IAM_TOKEN: ${{ steps.yc_iam.outputs.token }}
+          INVITATION_MEMBERSHIP_BOOTSTRAP_READY: ${{ secrets.DEXIE_CLOUD_MEMBERSHIP_CLIENT_ID != '' && secrets.DEXIE_CLOUD_MEMBERSHIP_CLIENT_SECRET != '' }}
+          DEXIE_CLOUD_MEMBERSHIP_CLIENT_ID: ${{ inputs.operation == 'enable' && secrets.DEXIE_CLOUD_MEMBERSHIP_CLIENT_ID || '' }}
+          DEXIE_CLOUD_MEMBERSHIP_CLIENT_SECRET: ${{ inputs.operation == 'enable' && secrets.DEXIE_CLOUD_MEMBERSHIP_CLIENT_SECRET || '' }}
         run: python3 tools/yandex-infrastructure/deploy_browser_invitations.py "$OPERATION"
