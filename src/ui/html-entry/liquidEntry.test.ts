@@ -58,14 +58,14 @@ it('captures the visible logo once, warps the capture, and hands off to the nati
   const first = vi.mocked(paintLiquidMesh).mock.calls[0];
   expect(first[0]).toBe(output);
   expect(first[1].width).toBe(186);
-  expect(first[7]).toBeInstanceOf(Path2D);
+  expect(first[8]).toBeInstanceOf(Path2D);
   expect(panel.hidden).toBe(true);
 
   callbacks.shift()!(300);
   const next = vi.mocked(paintLiquidMesh).mock.calls[1];
   expect(next[1]).toBe(first[1]);
   expect(next[2]).not.toEqual(first[2]);
-  expect(next[5]).toBeGreaterThan(0);
+  expect(next[6]).toBeGreaterThan(0);
   expect(drawImage).toHaveBeenCalledOnce();
 
   callbacks.shift()!(650);
