@@ -31,6 +31,7 @@ it('warps the positioned destination form and hands off to the same native panel
   const frame = entry.querySelector('.liquid-entry__frame')!;
   const logo = entry.querySelector('img')!;
   const panel = entry.querySelector('section')!;
+  const surface = entry.querySelector<HTMLElement>('.liquid-entry__surface')!;
   vi.spyOn(frame, 'getBoundingClientRect').mockReturnValue(new DOMRect(20, 40, 360, 440));
   vi.spyOn(logo, 'getBoundingClientRect').mockReturnValue(new DOMRect(107, 167, 186, 186));
   vi.spyOn(panel, 'getBoundingClientRect').mockReturnValue(new DOMRect(20, 40, 360, 440));
@@ -73,6 +74,11 @@ it('warps the positioned destination form and hands off to the same native panel
   expect(first[8]).toBeInstanceOf(Path2D);
   expect(panel.style.opacity).toBe('0');
   expect(panel.inert).toBe(true);
+  expect(surface.hidden).toBe(false);
+  expect(surface.classList.contains('ui-glass-surface--liquid-convex')).toBe(true);
+  const initialClip = surface.style.clipPath;
+  expect(initialClip).toMatch(/^path\(/);
+  expect(entry.querySelector('svg')).toBeNull();
 
   callbacks.shift()!(300);
   const next = vi.mocked(paintLiquidMesh).mock.calls[1];
@@ -81,6 +87,7 @@ it('warps the positioned destination form and hands off to the same native panel
   expect(next[6]).toBeGreaterThan(0);
   expect(logo.style.opacity).toBe('0');
   expect(capture.clearRect).toHaveBeenCalledOnce();
+  expect(surface.style.clipPath).not.toBe(initialClip);
 
   callbacks.shift()!(650);
   await opened;
@@ -89,4 +96,7 @@ it('warps the positioned destination form and hands off to the same native panel
   expect(panel.inert).toBe(false);
   expect(panel.style.opacity).toBe('');
   expect(entry.querySelector('canvas')).toBeNull();
+  expect(frame.querySelector('.liquid-entry__surface')).toBe(surface);
+  expect(surface.hidden).toBe(false);
+  expect(surface.style.clipPath).toBe('');
 });

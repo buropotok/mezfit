@@ -127,6 +127,29 @@ test('blocked launch shows VPN recovery, retries on foreground, and does not los
   } finally { b.windowEvents.pagehide(); }
 });
 
+test('a failed probe hands fully populated VPN recovery content to the animation', async () => {
+  const b = browser();
+  let recovery;
+  try {
+    initializeAccessPage(b.doc, async () => { throw new TypeError('offline'); }, b.win, 4000, () => {
+      recovery = {
+        title: b.element('page-title').textContent,
+        description: b.element('entry-description').textContent,
+        retryHidden: b.element('retry').hidden,
+        linkHidden: b.element('open-mezfit').hidden,
+      };
+    });
+    await tick();
+    assert.deepEqual(recovery, {
+      title: 'Отключите VPN',
+      description: 'Не удалось подключиться к Mezfit. Если включён VPN, попробуйте отключить его.',
+      retryHidden: false,
+      linkHidden: false,
+    });
+    assert.deepEqual(b.destinations, []);
+  } finally { b.windowEvents.pagehide(); }
+});
+
 test('automatic polling retries after failure without a user gesture', async () => {
   const b = browser();
   let requests = 0;
