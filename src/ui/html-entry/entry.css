@@ -96,6 +96,12 @@
     drop-shadow(0 0 18px rgb(170 205 255 / .10));
 }
 
+.liquid-entry__raster {
+  position: absolute;
+  pointer-events: none;
+  max-width: none;
+}
+
 .liquid-entry__panel {
   position: absolute;
   inset: 0;

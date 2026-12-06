@@ -264,7 +264,8 @@
           if ((host === 'mezfit.online' || host === 'localhost' || host === '127.0.0.1') &&
               !/^\/ui-kit(?:[./-]|$)/.test(window.location.pathname)) {
             document.documentElement.setAttribute('data-browser-entry', '');
-            document.querySelector('meta[name=theme-color]').setAttribute('content', '#000000');
+            var themeColor = document.querySelector('meta[name=theme-color]');
+            if (themeColor) themeColor.setAttribute('content', '#000000');
           }
           boot.mark('telegram-sdk-skipped');
           return;
