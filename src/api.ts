@@ -1,3 +1,4 @@
+import { isWebInviteToken } from './invite/webInviteUrl';
 import type { DexieCloudOptions } from 'dexie-cloud-addon';
 import type { VideoRecordingDiagnostic } from '../shared/video-recording-diagnostic';
 import { isPasswordUserId, parseBrowserSession, type BrowserSession, type PasswordBrowserIdentity } from './auth/browserSession';
@@ -501,15 +502,87 @@ export async function registerBrowserAccount(
 
 export async function loginBrowserAccount(
   input: PasswordCredentials, signal: AbortSignal,
+  options?: { bindSessionToLogin: boolean },
 ): Promise<PasswordBrowserIdentity> {
   const response = await fetch('/auth/password/login', {
     method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal,
     headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
   });
   if (!response.ok) throw new ApiError(response.status, 'Не удалось войти');
+  const submitted = options?.bindSessionToLogin
+    ? parseBrowserSession(await response.json().catch(() => null)) : null;
   const identity = await getBrowserSession(signal);
   if (!identity || identity.telegramUserId !== null) throw new ApiError(502, 'Браузер не сохранил сессию Mezfit');
+  if (options?.bindSessionToLogin && (!submitted || submitted.telegramUserId !== null
+    || submitted.userId !== identity.userId || identity.login !== input.login.toLowerCase())) {
+    throw new ApiError(409, webInviteErrors.WEB_INVITE_ACCOUNT_CHANGED, 'WEB_INVITE_ACCOUNT_CHANGED');
+  }
   return identity;
+}
+
+type BrowserInvitationRequest =
+  | { action: 'create'; coachName: string }
+  | { action: 'preview' | 'revoke'; token: string }
+  | { action: 'accept'; token: string; expectedUserId: string };
+
+const webInviteErrors: Record<string, string> = {
+  WEB_INVITE_INVALID: 'Ссылка на приглашение недействительна.',
+  WEB_INVITE_EXPIRED: 'Срок действия приглашения истёк.',
+  WEB_INVITE_REVOKED: 'Тренер отозвал приглашение.',
+  WEB_INVITE_SIGN_IN_REQUIRED: 'Сессия истекла. Войдите снова.',
+  WEB_INVITE_ROLE_REQUIRED: 'Для этого действия нужна подходящая роль в Mezfit.',
+  WEB_INVITE_ACCOUNT_CHANGED: 'Аккаунт изменился. Откройте приглашение заново.',
+  WEB_INVITE_SELF: 'Нельзя подключиться к себе.',
+  WEB_INVITE_RELATIONSHIP_CONFLICT: 'Не удалось подтвердить доступ к связи с тренером.',
+  WEB_INVITE_UNAVAILABLE: 'Приглашения временно недоступны. Попробуйте ещё раз.',
+};
+
+async function browserInvitation(input: BrowserInvitationRequest, signal?: AbortSignal): Promise<unknown> {
+  const response = await fetch('/api/browser-invitations', {
+    method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error',
+    referrerPolicy: 'strict-origin', signal, headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+  const value: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    const code = isRecord(value) && typeof value.error === 'string' ? value.error : '';
+    throw new ApiError(response.status,
+      Object.hasOwn(webInviteErrors, code) ? webInviteErrors[code] : webInviteErrors.WEB_INVITE_UNAVAILABLE,
+      code);
+  }
+  return value;
+}
+
+function invalidWebInviteResponse(): never {
+  throw new ApiError(502, 'Некорректный ответ сервера приглашений.', 'INVALID_API_RESPONSE');
+}
+
+export async function createBrowserInvitation(coachName: string, signal?: AbortSignal): Promise<string> {
+  const value = await browserInvitation({ action: 'create', coachName }, signal);
+  if (!isRecord(value) || !isWebInviteToken(value.token)) invalidWebInviteResponse();
+  return 'https://mezfit.online/invite#' + value.token;
+}
+
+export async function previewBrowserInvitation(token: string, signal?: AbortSignal): Promise<string> {
+  const value = await browserInvitation({ action: 'preview', token }, signal);
+  if (!isRecord(value) || typeof value.coachName !== 'string' || !value.coachName.trim()
+    || value.coachName.length > 120) invalidWebInviteResponse();
+  return value.coachName;
+}
+
+export async function acceptBrowserInvitation(
+  token: string, expectedUserId: string, signal?: AbortSignal,
+): Promise<string> {
+  const value = await browserInvitation({ action: 'accept', token, expectedUserId }, signal);
+  if (!isRecord(value) || typeof value.realmId !== 'string' || !/^rlm[a-f0-9]{28}$/.test(value.realmId)) {
+    invalidWebInviteResponse();
+  }
+  return value.realmId;
+}
+
+export async function revokeBrowserInvitation(token: string, signal?: AbortSignal): Promise<void> {
+  const value = await browserInvitation({ action: 'revoke', token }, signal);
+  if (!isRecord(value) || value.revoked !== true) invalidWebInviteResponse();
 }
 
 export interface DiscussionMediaObjectInput {

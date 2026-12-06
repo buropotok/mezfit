@@ -1,0 +1,16 @@
+.web-invitation {
+  display: grid;
+  min-height: 100vh;
+  min-height: 100dvh;
+  place-items: center;
+  padding: var(--ui-space-6, 24px);
+}
+
+.web-invitation__content {
+  display: grid;
+  justify-items: center;
+  gap: 16px;
+  width: min(100%, 400px);
+  padding: var(--ui-space-6, 24px);
+  text-align: center;
+}

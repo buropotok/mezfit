@@ -167,6 +167,8 @@ PASSWORD_REGISTER_PATH = "/auth/password/register"
 PASSWORD_LOGIN_PATH = "/auth/password/login"
 DEXIE_TOKEN_PATH = "/api/dexie-cloud/tokens"
 DEXIE_TOKEN_TAG = "browser-dexie-tokens"
+WEB_INVITATION_PATH = "/api/browser-invitations"
+WEB_INVITATION_TAG = "browser-invitations"
 DISCUSSION_MEDIA_PATH = "/api/discussion-media/browser"
 DISCUSSION_MEDIA_TAG = "browser-discussion-media"
 ACCOUNT_REPLICA_PATH = "/api/internal/account-replication"
@@ -210,6 +212,12 @@ def browser_discussion_media_route(function_id, service_account_id):
         "service_account_id": service_account_id,
         "tag": DISCUSSION_MEDIA_TAG, "payload_format_version": "1.0",
     }}}
+
+
+def browser_invitation_route(function_id, service_account_id):
+    route = browser_discussion_media_route(function_id, service_account_id)
+    route["post"]["x-yc-apigateway-integration"]["tag"] = WEB_INVITATION_TAG
+    return route
 
 
 def browser_password_login_route(function_id, service_account_id):
@@ -418,6 +426,8 @@ def checked_gateway_spec(gateway, folder_id, bucket, api, *, reject_account_repl
             bucket, known["id"], approved_sa, popup=popup, dexie_tokens=DEXIE_TOKEN_PATH in paths)
         if DISCUSSION_MEDIA_PATH in paths:
             expected_spec["paths"][DISCUSSION_MEDIA_PATH] = browser_discussion_media_route(known["id"], approved_sa)
+        if WEB_INVITATION_PATH in paths:
+            expected_spec["paths"][WEB_INVITATION_PATH] = browser_invitation_route(known["id"], approved_sa)
         if PASSWORD_LOGIN_PATH in paths:
             expected_spec["paths"][PASSWORD_LOGIN_PATH] = browser_password_login_route(known["id"], approved_sa)
         if LOGIN_URL_PATH in paths:
