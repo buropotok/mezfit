@@ -73,7 +73,6 @@ export function openLiquidEntry(entry: HTMLElement): Promise<void> {
     delete entry.dataset.pulsing;
     if (status) status.hidden = true;
     origin.hidden = true;
-    origin.style.removeProperty('opacity');
     surface.hidden = false;
     panel.hidden = false;
   }
@@ -179,9 +178,7 @@ export function openLiquidEntry(entry: HTMLElement): Promise<void> {
       const { left, right, top, bottom } = contourBounds(loops);
       const glassWidth = right - left;
       const glassHeight = bottom - top;
-      const shortSide = Math.min(glassWidth, glassHeight);
-      const finalRadius = resolveGlassRadius(glassWidth, glassHeight);
-      const radius = finalRadius + (shortSide / 2 - finalRadius) * (1 - timeline.shape);
+      const radius = resolveGlassRadius(glassWidth, glassHeight);
       const localPath = motion.path(loops.map(loop =>
         loop.map(point => ({ x: point.x - left, y: point.y - top }))));
       Object.assign(surface.style, {
@@ -190,7 +187,6 @@ export function openLiquidEntry(entry: HTMLElement): Promise<void> {
         borderRadius: `${radius}px`, clipPath: `path('${localPath}')`,
       });
       surface.style.setProperty('--ui-glass-surface-radius', `${radius}px`);
-      origin.style.opacity = String(1 - timeline.opacity);
       canvas.style.opacity = String(timeline.opacity * (1 - timeline.handoff));
       canvas.style.filter = `blur(${timeline.blur}px)`;
 
@@ -202,7 +198,9 @@ export function openLiquidEntry(entry: HTMLElement): Promise<void> {
       animationFrame = win.requestAnimationFrame(draw);
     }
 
+    // The first glass frame takes over the measured trigger contour.
     draw(win.performance.now());
+    origin.hidden = true;
     delete entry.dataset.pulsing;
     if (status) status.hidden = true;
     win.addEventListener('resize', finish);

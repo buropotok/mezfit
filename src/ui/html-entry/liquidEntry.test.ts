@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest';
+import { resolveGlassRadius } from '../glassMaterial';
 import { paintLiquidMesh } from '../liquidPopoverCanvas';
 import { openLiquidEntry } from './liquidEntry';
 
@@ -19,7 +20,7 @@ it('warps the positioned destination form and hands off to the same native panel
   document.body.innerHTML = `
     <main data-pulsing style="background-color: black">
       <div class="liquid-entry__frame">
-        <img class="liquid-entry__origin" style="opacity: .8" />
+        <img class="liquid-entry__origin" />
         <div class="liquid-entry__surface" hidden></div>
         <section class="liquid-entry__panel" hidden>
           <h1>Вход</h1><label>Логин<input value="private"></label>
@@ -66,7 +67,8 @@ it('warps the positioned destination form and hands off to the same native panel
   expect(capture.drawImage).not.toHaveBeenCalled();
   expect(capture.roundRect).toHaveBeenCalledExactlyOnceWith(20, 110, 320, 44, 0);
   expect(capture.fillText.mock.calls.map(([glyph]) => glyph).join('')).toBe('ВходЛогинВойти');
-  expect(logo.style.opacity).toBe('1');
+  expect(logo.hidden).toBe(true);
+  expect(logo.style.opacity).toBe('');
   const first = vi.mocked(paintLiquidMesh).mock.calls[0];
   expect(first[0]).toBe(output);
   expect(first[1].width).toBe(360);
@@ -78,6 +80,10 @@ it('warps the positioned destination form and hands off to the same native panel
   expect(surface.classList.contains('ui-glass-surface--liquid-convex')).toBe(true);
   const initialClip = surface.style.clipPath;
   expect(initialClip).toMatch(/^path\(/);
+  expect(surface.style.borderRadius).toBe(`${resolveGlassRadius(
+    Number.parseFloat(surface.style.width),
+    Number.parseFloat(surface.style.height),
+  )}px`);
   expect(entry.querySelector('svg')).toBeNull();
 
   callbacks.shift()!(300);
@@ -85,7 +91,7 @@ it('warps the positioned destination form and hands off to the same native panel
   expect(next[1]).toBe(first[1]);
   expect(next[2]).not.toEqual(first[2]);
   expect(next[6]).toBeGreaterThan(0);
-  expect(logo.style.opacity).toBe('0');
+  expect(logo.style.opacity).toBe('');
   expect(capture.clearRect).toHaveBeenCalledOnce();
   expect(surface.style.clipPath).not.toBe(initialClip);
 
