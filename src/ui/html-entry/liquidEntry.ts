@@ -123,8 +123,9 @@ export async function openLiquidEntry(entry: HTMLElement): Promise<void> {
   path.setAttribute('fill', 'rgb(18 18 20 / .16)');
   path.setAttribute('stroke', 'rgb(255 255 255 / .32)');
   path.setAttribute('stroke-width', '1');
-  svg.append(path);
-  frame.prepend(svg, canvas);
+  svg.appendChild(path);
+  frame.insertBefore(canvas, frame.firstChild);
+  frame.insertBefore(svg, canvas);
 
   const context = animationContext;
   return new Promise(resolve => {
