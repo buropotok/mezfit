@@ -73,7 +73,6 @@ export function openLiquidEntry(entry: HTMLElement): Promise<void> {
     delete entry.dataset.pulsing;
     if (status) status.hidden = true;
     origin.hidden = true;
-    origin.style.removeProperty('opacity');
     surface.hidden = false;
     panel.hidden = false;
   }
@@ -126,16 +125,12 @@ export function openLiquidEntry(entry: HTMLElement): Promise<void> {
     w: originBounds.width,
     h: originBounds.height,
   }, destination);
-  const svg = doc.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  const path = doc.createElementNS(svg.namespaceURI, 'path');
-  svg.classList.add('liquid-entry__morph');
-  svg.setAttribute('aria-hidden', 'true');
-  path.setAttribute('fill', 'rgb(18 18 20 / .16)');
-  path.setAttribute('stroke', 'rgb(255 255 255 / .32)');
-  path.setAttribute('stroke-width', '1');
-  svg.appendChild(path);
-  frame.insertBefore(canvas, frame.firstChild);
-  frame.insertBefore(svg, canvas);
+  const materialLayer = doc.createElement('div');
+  materialLayer.className = 'liquid-entry__material-motion';
+  frame.insertBefore(materialLayer, frame.firstChild);
+  frame.insertBefore(canvas, materialLayer.nextSibling);
+  materialLayer.appendChild(surface);
+  surface.hidden = false;
 
   const context = animationContext;
   return new Promise(resolve => {
@@ -148,7 +143,13 @@ export function openLiquidEntry(entry: HTMLElement): Promise<void> {
       for (const image of panelImages) image.removeEventListener('load', refreshTexture);
       win.removeEventListener('resize', finish);
       win.visualViewport?.removeEventListener('resize', finish);
-      svg.remove();
+      frame.insertBefore(surface, materialLayer);
+      materialLayer.remove();
+      for (const name of ['left', 'top', 'width', 'height', 'border-radius', 'clip-path',
+        '--ui-glass-surface-radius']) {
+        surface.style.removeProperty(name);
+      }
+      surface.style.setProperty('--ui-glass-surface-radius', `${resolveGlassRadius(width, height)}px`);
       canvas.remove();
       panel.inert = false;
       panel.style.removeProperty('opacity');
@@ -174,15 +175,22 @@ export function openLiquidEntry(entry: HTMLElement): Promise<void> {
       }
       paintLiquidMesh(context, texture, loops, timeline.shape,
         destination, 0, timeline.lens, false, new Path2D(motion.path(loops)));
-      path.setAttribute('d', motion.path(loops.map(loop =>
-        loop.map(point => ({ x: point.x - bleed, y: point.y - bleed })))));
-      svg.style.opacity = String(timeline.opacity);
-      origin.style.opacity = String(1 - timeline.opacity);
+      const { left, right, top, bottom } = contourBounds(loops);
+      const glassWidth = right - left;
+      const glassHeight = bottom - top;
+      const radius = resolveGlassRadius(glassWidth, glassHeight);
+      const localPath = motion.path(loops.map(loop =>
+        loop.map(point => ({ x: point.x - left, y: point.y - top }))));
+      Object.assign(surface.style, {
+        left: `${left - bleed}px`, top: `${top - bleed}px`,
+        width: `${glassWidth}px`, height: `${glassHeight}px`,
+        borderRadius: `${radius}px`, clipPath: `path('${localPath}')`,
+      });
+      surface.style.setProperty('--ui-glass-surface-radius', `${radius}px`);
       canvas.style.opacity = String(timeline.opacity * (1 - timeline.handoff));
       canvas.style.filter = `blur(${timeline.blur}px)`;
 
       if (timeline.handoff > 0) {
-        const { left, right, top, bottom } = contourBounds(loops);
         panel.style.opacity = String(timeline.opacity * timeline.handoff);
         panel.style.filter = `blur(${timeline.blur}px)`;
         panel.style.transform = `translate(${(left + right) / 2 - destination.x}px, ${(top + bottom) / 2 - destination.y}px) scale(${(right - left) / width}, ${(bottom - top) / height})`;
@@ -190,7 +198,9 @@ export function openLiquidEntry(entry: HTMLElement): Promise<void> {
       animationFrame = win.requestAnimationFrame(draw);
     }
 
+    // The first glass frame takes over the measured trigger contour.
     draw(win.performance.now());
+    origin.hidden = true;
     delete entry.dataset.pulsing;
     if (status) status.hidden = true;
     win.addEventListener('resize', finish);

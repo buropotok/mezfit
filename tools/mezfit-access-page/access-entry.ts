@@ -7,5 +7,6 @@ let opened = false;
 initializeAccessPage(document, fetch, window, undefined, () => {
   if (opened) return;
   opened = true;
-  void openLiquidEntry(entry);
+  // Lay out the recovery content and the source circle before the first frame.
+  window.requestAnimationFrame(() => { void openLiquidEntry(entry); });
 });
