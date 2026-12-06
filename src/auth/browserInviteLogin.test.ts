@@ -20,7 +20,7 @@ it('uses the standard HTML form with a client registration and an explicit retur
   const doc = new DOMParser().parseFromString(html, 'text/html');
   const entry = doc.getElementById('browser-entry')!;
   entry.querySelector<HTMLElement>('.liquid-entry__panel')!.hidden = false;
-  document.body.append(entry);
+  document.body.appendChild(entry);
   const form = entry.querySelector('form')!;
   const login = entry.querySelector<HTMLInputElement>('#browser-entry-login')!;
   const password = entry.querySelector<HTMLInputElement>('#browser-entry-password')!;
