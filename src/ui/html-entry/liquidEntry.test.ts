@@ -15,13 +15,16 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-it('captures the visible logo once, warps the capture, and hands off to the native panel', async () => {
+it('warps the positioned destination form and hands off to the same native panel', async () => {
   document.body.innerHTML = `
     <main data-pulsing style="background-color: black">
       <div class="liquid-entry__frame">
         <img class="liquid-entry__origin" style="opacity: .8" />
         <div class="liquid-entry__surface" hidden></div>
-        <section class="liquid-entry__panel" hidden><button>Войти</button></section>
+        <section class="liquid-entry__panel" hidden>
+          <h1>Вход</h1><label>Логин<input value="private"></label>
+          <button>Войти</button><p hidden>Ошибка</p>
+        </section>
       </div>
     </main>`;
   const entry = document.querySelector('main')!;
@@ -30,8 +33,11 @@ it('captures the visible logo once, warps the capture, and hands off to the nati
   const panel = entry.querySelector('section')!;
   vi.spyOn(frame, 'getBoundingClientRect').mockReturnValue(new DOMRect(20, 40, 360, 440));
   vi.spyOn(logo, 'getBoundingClientRect').mockReturnValue(new DOMRect(107, 167, 186, 186));
-  vi.spyOn(logo, 'naturalWidth', 'get').mockReturnValue(512);
-  Object.defineProperty(logo, 'decode', { value: async () => {} });
+  vi.spyOn(panel, 'getBoundingClientRect').mockReturnValue(new DOMRect(20, 40, 360, 440));
+  vi.spyOn(panel.querySelector('input')!, 'getBoundingClientRect').mockReturnValue(new DOMRect(40, 150, 320, 44));
+  vi.spyOn(document, 'createRange').mockImplementation(() => Object.assign(new Range(), {
+    getBoundingClientRect: () => new DOMRect(60, 100, 8, 16),
+  }));
 
   vi.stubGlobal('matchMedia', () => ({ matches: false }));
   vi.stubGlobal('Path2D', class {
@@ -42,8 +48,12 @@ it('captures the visible logo once, warps the capture, and hands off to the nati
   vi.stubGlobal('cancelAnimationFrame', vi.fn());
   vi.spyOn(window.performance, 'now').mockReturnValue(0);
 
-  const drawImage = vi.fn(() => expect(logo.hidden).toBe(false));
-  const capture = { fillRect: vi.fn(), drawImage, globalAlpha: 1 };
+  const capture = {
+    canvas: { width: 360, height: 440 },
+    clearRect: vi.fn(), beginPath: vi.fn(), roundRect: vi.fn(), fill: vi.fn(), stroke: vi.fn(),
+    drawImage: vi.fn(), fillText: vi.fn<(glyph: string, x: number, y: number) => void>(),
+    measureText: () => ({ actualBoundingBoxAscent: 10, actualBoundingBoxDescent: 3 }),
+  };
   const output = {};
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext')
     .mockImplementationOnce(() => capture as unknown as CanvasRenderingContext2D)
@@ -52,25 +62,31 @@ it('captures the visible logo once, warps the capture, and hands off to the nati
   const opened = openLiquidEntry(entry);
   await vi.waitFor(() => expect(paintLiquidMesh).toHaveBeenCalledOnce());
 
-  expect(capture.globalAlpha).toBe(.8);
-  expect(drawImage).toHaveBeenCalledExactlyOnceWith(logo, 0, 0, 186, 186);
-  expect(logo.hidden).toBe(true);
+  expect(capture.drawImage).not.toHaveBeenCalled();
+  expect(capture.roundRect).toHaveBeenCalledExactlyOnceWith(20, 110, 320, 44, 0);
+  expect(capture.fillText.mock.calls.map(([glyph]) => glyph).join('')).toBe('ВходЛогинВойти');
+  expect(logo.style.opacity).toBe('1');
   const first = vi.mocked(paintLiquidMesh).mock.calls[0];
   expect(first[0]).toBe(output);
-  expect(first[1].width).toBe(186);
+  expect(first[1].width).toBe(360);
+  expect(first[1].height).toBe(440);
   expect(first[8]).toBeInstanceOf(Path2D);
-  expect(panel.hidden).toBe(true);
+  expect(panel.style.opacity).toBe('0');
+  expect(panel.inert).toBe(true);
 
   callbacks.shift()!(300);
   const next = vi.mocked(paintLiquidMesh).mock.calls[1];
   expect(next[1]).toBe(first[1]);
   expect(next[2]).not.toEqual(first[2]);
   expect(next[6]).toBeGreaterThan(0);
-  expect(drawImage).toHaveBeenCalledOnce();
+  expect(logo.style.opacity).toBe('0');
+  expect(capture.clearRect).toHaveBeenCalledOnce();
 
   callbacks.shift()!(650);
   await opened;
+  expect(logo.hidden).toBe(true);
   expect(panel.hidden).toBe(false);
   expect(panel.inert).toBe(false);
+  expect(panel.style.opacity).toBe('');
   expect(entry.querySelector('canvas')).toBeNull();
 });

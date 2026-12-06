@@ -1,6 +1,7 @@
 import { LIQUID_CONVEX_GLASS, LIQUID_CONVEX_LIGHTING, resolveGlassRadius } from '../glassMaterial';
-import { clamp, contourBounds, paintLiquidMesh, smooth } from '../liquidPopoverCanvas';
+import { clamp, contourBounds, paintLiquidMesh } from '../liquidPopoverCanvas';
 import { createLiquidMotion } from '../liquidPopoverGeometry';
+import { paintLiquidEntryTexture } from './liquidEntryTexture';
 
 const material = LIQUID_CONVEX_GLASS;
 const lighting = LIQUID_CONVEX_LIGHTING;
@@ -49,7 +50,7 @@ function applyLiquidConvex(surface: HTMLElement, width: number, height: number) 
 }
 
 /** Reveal native HTML from the centered source of the shared Liquid Popover motion. */
-export async function openLiquidEntry(entry: HTMLElement): Promise<void> {
+export function openLiquidEntry(entry: HTMLElement): Promise<void> {
   const frame = entry.querySelector<HTMLElement>('.liquid-entry__frame')!;
   const origin = entry.querySelector<HTMLImageElement>('.liquid-entry__origin')!;
   const status = entry.querySelector<HTMLElement>('.liquid-entry__status');
@@ -58,7 +59,6 @@ export async function openLiquidEntry(entry: HTMLElement): Promise<void> {
   const doc = entry.ownerDocument;
   const win = doc.defaultView!;
   const reducedMotion = win.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  if (!reducedMotion) await origin.decode?.().catch(() => undefined);
 
   const bounds = frame.getBoundingClientRect();
   const { width, height } = bounds;
@@ -73,32 +73,42 @@ export async function openLiquidEntry(entry: HTMLElement): Promise<void> {
     delete entry.dataset.pulsing;
     if (status) status.hidden = true;
     origin.hidden = true;
+    origin.style.removeProperty('opacity');
     surface.hidden = false;
     panel.hidden = false;
   }
 
   if (reducedMotion || !width || !height || !originBounds.width || !originBounds.height
-    || !origin.naturalWidth || typeof Path2D === 'undefined') {
+    || typeof Path2D === 'undefined') {
     reveal();
-    return;
+    return Promise.resolve();
   }
 
-  // Capture the visible source rectangle once, with its current pulse opacity.
-  // The startup canvas is black and the caption is outside this rectangle.
   const texture = doc.createElement('canvas');
-  texture.width = Math.ceil(originBounds.width);
-  texture.height = Math.ceil(originBounds.height);
-  const snapshot = texture.getContext('2d');
+  texture.width = Math.ceil(width);
+  texture.height = Math.ceil(height);
+  const snapshotContext = texture.getContext('2d');
   const canvas = doc.createElement('canvas');
   const animationContext = canvas.getContext('2d');
-  if (!snapshot || !animationContext) {
+  if (!snapshotContext || !animationContext) {
     reveal();
-    return;
+    return Promise.resolve();
   }
-  snapshot.fillStyle = win.getComputedStyle(entry).backgroundColor;
-  snapshot.fillRect(0, 0, texture.width, texture.height);
-  snapshot.globalAlpha = Number(win.getComputedStyle(origin).opacity);
-  snapshot.drawImage(origin, 0, 0, texture.width, texture.height);
+
+  const snapshot = snapshotContext;
+  // Lay out the actual destination while keeping it invisible and inert.
+  panel.inert = true;
+  panel.style.opacity = '0';
+  panel.hidden = false;
+  paintLiquidEntryTexture(snapshot, panel);
+  let textureDirty = false;
+  const textureObserver = new MutationObserver(() => { textureDirty = true; });
+  textureObserver.observe(panel, {
+    subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['hidden'],
+  });
+  const panelImages = Array.from(panel.querySelectorAll('img'));
+  function refreshTexture() { textureDirty = true; }
+  for (const image of panelImages) image.addEventListener('load', refreshTexture);
 
   const x = width / 2;
   const y = height / 2;
@@ -134,6 +144,8 @@ export async function openLiquidEntry(entry: HTMLElement): Promise<void> {
 
     function finish() {
       win.cancelAnimationFrame(animationFrame);
+      textureObserver.disconnect();
+      for (const image of panelImages) image.removeEventListener('load', refreshTexture);
       win.removeEventListener('resize', finish);
       win.visualViewport?.removeEventListener('resize', finish);
       svg.remove();
@@ -141,6 +153,7 @@ export async function openLiquidEntry(entry: HTMLElement): Promise<void> {
       panel.inert = false;
       panel.style.removeProperty('opacity');
       panel.style.removeProperty('transform');
+      panel.style.removeProperty('filter');
       reveal();
       resolve();
     }
@@ -154,29 +167,32 @@ export async function openLiquidEntry(entry: HTMLElement): Promise<void> {
       }
       const loops = motion.contour(progress);
       const timeline = motion.timeline(progress);
-      const engagement = smooth(progress / motion.morphStart);
-      paintLiquidMesh(context, texture, loops, 1 - engagement * (1 - timeline.shape),
-        destination, 0, timeline.lens * engagement, false, new Path2D(motion.path(loops)));
+      if (textureDirty) {
+        textureDirty = false;
+        panel.style.removeProperty('transform');
+        paintLiquidEntryTexture(snapshot, panel);
+      }
+      paintLiquidMesh(context, texture, loops, timeline.shape,
+        destination, 0, timeline.lens, false, new Path2D(motion.path(loops)));
       path.setAttribute('d', motion.path(loops.map(loop =>
         loop.map(point => ({ x: point.x - bleed, y: point.y - bleed })))));
       svg.style.opacity = String(timeline.opacity);
-      canvas.style.opacity = String(1 - timeline.handoff);
-      canvas.style.filter = `blur(${timeline.blur * engagement}px)`;
+      origin.style.opacity = String(1 - timeline.opacity);
+      canvas.style.opacity = String(timeline.opacity * (1 - timeline.handoff));
+      canvas.style.filter = `blur(${timeline.blur}px)`;
 
       if (timeline.handoff > 0) {
         const { left, right, top, bottom } = contourBounds(loops);
-        panel.style.opacity = String(timeline.handoff);
+        panel.style.opacity = String(timeline.opacity * timeline.handoff);
+        panel.style.filter = `blur(${timeline.blur}px)`;
         panel.style.transform = `translate(${(left + right) / 2 - destination.x}px, ${(top + bottom) / 2 - destination.y}px) scale(${(right - left) / width}, ${(bottom - top) / height})`;
-        panel.hidden = false;
       }
       animationFrame = win.requestAnimationFrame(draw);
     }
 
-    panel.inert = true;
     draw(win.performance.now());
     delete entry.dataset.pulsing;
     if (status) status.hidden = true;
-    origin.hidden = true;
     win.addEventListener('resize', finish);
     win.visualViewport?.addEventListener('resize', finish);
   });
