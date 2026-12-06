@@ -33,7 +33,7 @@ beforeEach(() => {
   const doc = new DOMParser().parseFromString(html, 'text/html');
   entry = doc.getElementById('browser-entry')!;
   entry.querySelector('img')!.decode = () => Promise.resolve();
-  document.body.append(entry);
+  document.body.appendChild(entry);
 });
 
 afterEach(() => {
