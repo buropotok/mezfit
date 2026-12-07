@@ -75,21 +75,23 @@ it('retries session failure and keeps registration and login in the native form'
 
   element('toggle').click();
   const login = element<HTMLInputElement>('login');
-  const password = element<HTMLInputElement>('password');
+  const pin = element<HTMLInputElement>('pin');
+  const confirmation = element<HTMLInputElement>('confirmation');
   login.value = 'example';
-  password.value = 'example-password';
+  pin.value = '0123';
+  confirmation.value = '0123';
   entry.querySelector<HTMLInputElement>('input[value="coach"]')!.checked = true;
   form.dispatchEvent(new Event('submit', { cancelable: true }));
   await vi.advanceTimersByTimeAsync(0);
   expect(registerBrowserAccount).toHaveBeenCalledExactlyOnceWith(
-    { login: 'example', password: 'example-password', role: 'coach' }, expect.any(AbortSignal),
+    { login: 'example', pin: '0123', role: 'coach' }, expect.any(AbortSignal),
   );
-  expect(password.value).toBe('');
+  expect(pin.value).toBe('');
   expect(element('created').hidden).toBe(false);
   expect(loginBrowserAccount).not.toHaveBeenCalled();
 
-  password.value = 'example-password';
+  pin.value = '0123';
   form.dispatchEvent(new Event('submit', { cancelable: true }));
   await expect(result).resolves.toEqual(identity);
-  expect(password.value).toBe('');
+  expect(pin.value).toBe('');
 });
