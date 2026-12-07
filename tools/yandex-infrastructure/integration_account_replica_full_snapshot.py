@@ -3,6 +3,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import sys
+import hmac
 import json
 import os
 from threading import Barrier
@@ -124,6 +125,39 @@ class FullReplicaContracts(unittest.TestCase):
         with patch("replica_store.randbits", side_effect=[41, 42]):
             actual = register_password_account(self.store, "new42", "fixture", '{"roles":["coach"],"user":null}')
         self.assertEqual(actual, str(base + 42))
+
+
+    def test_registers_a_pin_with_leading_zero_and_a_server_key(self):
+        from argon2.low_level import Type, verify_secret
+
+        event = {
+            "path": "/auth/password/register", "httpMethod": "POST",
+            "headers": {"Host": "mezfit.online", "Origin": "https://mezfit.online",
+                        "Content-Type": "application/json"},
+            "body": json.dumps({"login": "PinTest", "pin": "0123", "role": "client"}),
+        }
+        key = "a" * 43
+        with patch.dict(os.environ, {"MEZFIT_PASSWORD_AUTH_ENABLED": "true",
+                                     "MEZFIT_PASSWORD_HOSTS": "mezfit.online",
+                                     "MEZFIT_BROWSER_PIN_KEY": key}):
+            with patch.object(receiver, "runtime_store", return_value=self.store):
+                response = receiver.handler(event, None)
+                self.assertEqual(response["statusCode"], 201)
+                event["body"] = json.dumps({"login": "BadPin", "pin": 1234, "role": "client"})
+                self.assertEqual(receiver.handler(event, None)["statusCode"], 400)
+
+        def read(session):
+            with session.transaction(ydb.SerializableReadWrite()) as tx:
+                query = """
+                    SELECT pass_hash FROM account_replica VIEW account_login_idx WHERE login = "pintest"u;
+                """
+                return tx.execute(query, commit_tx=True)[0].rows
+
+        row, = self.store[0].retry_operation_sync(read)
+        prefix, verifier = row.pass_hash.split(":", 1)
+        self.assertEqual(prefix, "pin-v1")
+        signed_pin = hmac.digest(key.encode("ascii"), b"mezfit-pin-v1:0123", "sha256")
+        self.assertTrue(verify_secret(verifier.encode("ascii"), signed_pin, Type.ID))
 
 
 if __name__ == "__main__":
