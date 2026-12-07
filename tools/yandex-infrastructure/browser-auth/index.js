@@ -23,6 +23,9 @@ const LOGIN_URL_PURPOSE = 'telegram-login-url';
 const PASSWORD_LOGIN_PATH = '/auth/password/login';
 const WEB_INVITE_PATH = '/api/browser-invitations';
 const PASSWORD_BODY_LIMIT = 1024;
+const PIN_HASH_PREFIX = 'pin-v1:';
+const PIN_ATTEMPT_WINDOW = 15 * 60;
+const PIN_ATTEMPT_LIMIT = 5;
 const PASSWORD_VERIFIER = /^\$argon2id\$v=19\$m=19456,t=2,p=1\$([A-Za-z0-9+/]{22})\$([A-Za-z0-9+/]{43})$/;
 const DEXIE_TOKEN_PATH = '/api/dexie-cloud/tokens';
 const DISCUSSION_MEDIA_PATH = '/api/discussion-media/browser';
@@ -648,11 +651,37 @@ function passwordSession(event, config, host, now) {
     ? data : null;
 }
 
-async function passwordLogin(event, config, host, readPasswordAccount) {
+async function reservePinAttempt(context, bucket, userId, now) {
+  const timeout = AbortSignal.timeout(5000);
+  const window = Math.floor(now / PIN_ATTEMPT_WINDOW);
+  const identity = `mezfit-pin-attempt-v1:${userId}:${window}`;
+  const token = context?.token?.access_token;
+  if (!token || !/^mezfit-browser-nonce-[a-f0-9]{16}$/.test(bucket || '')) {
+    throw new Error('PIN_ATTEMPT_STORAGE_UNAVAILABLE');
+  }
+
+  // Conditional writes serialize attempts across all function instances and hosts.
+  for (let attempt = 1; attempt <= PIN_ATTEMPT_LIMIT; attempt++) {
+    const marker = createHash('sha256').update(`${identity}:${attempt}`).digest('hex');
+    const response = await fetch(`https://storage.yandexcloud.net/${bucket}/used/${marker}`, {
+      method: 'PUT', body: '', redirect: 'error', signal: timeout,
+      headers: { Authorization: `Bearer ${token}`, 'If-None-Match': '*' },
+    });
+    if (response.ok) return true;
+    if (response.status !== 412 && response.status !== 409) throw new Error('PIN_ATTEMPT_STORAGE_UNAVAILABLE');
+  }
+  return false;
+}
+
+async function passwordLogin(event, context, config, host, readPasswordAccount) {
   if (!checkOrigin(event, host)) return json(403, { error: 'ORIGIN_MISMATCH' });
   const input = popupPayload(event, PASSWORD_BODY_LIMIT);
+  const usesPin = input && Object.hasOwn(input, 'pin');
   if (typeof input?.login !== 'string' || !/^[A-Za-z0-9_]{1,32}$/.test(input.login)
-      || typeof input.password !== 'string' || input.password.length < 8 || input.password.length > 128) {
+      || (usesPin
+        ? Object.hasOwn(input, 'password') || typeof input.pin !== 'string'
+          || input.pin.length !== 4 || !/^[0-9]{4}$/.test(input.pin)
+        : typeof input.password !== 'string' || input.password.length < 8 || input.password.length > 128)) {
     return json(400, { error: 'INVALID_REQUEST' });
   }
 
@@ -670,12 +699,26 @@ async function passwordLogin(event, config, host, readPasswordAccount) {
     if (snapshot?.user !== null || !Array.isArray(snapshot.roles) || snapshot.roles.length !== 1
         || !validPasswordAccount(account)) return unavailable();
 
-    const parts = PASSWORD_VERIFIER.exec(row.pass_hash);
+    const storedPin = row.pass_hash.startsWith(PIN_HASH_PREFIX);
+    if (storedPin !== Boolean(usesPin)) return invalid();
+    const parts = PASSWORD_VERIFIER.exec(storedPin ? row.pass_hash.slice(PIN_HASH_PREFIX.length) : row.pass_hash);
     if (!parts) return unavailable();
+    let secret = input.password;
+    if (storedPin) {
+      const key = process.env.MEZFIT_BROWSER_PIN_KEY || '';
+      if (!/^[A-Za-z0-9_-]{43}$/.test(key)) return unavailable();
+      const now = epoch();
+      if (!await reservePinAttempt(context, process.env.MEZFIT_BROWSER_CHALLENGE_BUCKET, account.userId, now)) {
+        const response = json(429, { error: 'PIN_ATTEMPTS_LIMITED' });
+        response.headers['Retry-After'] = String(PIN_ATTEMPT_WINDOW - now % PIN_ATTEMPT_WINDOW);
+        return response;
+      }
+      secret = createHmac('sha256', key).update('mezfit-pin-v1:' + input.pin).digest();
+    }
     const { argon2id } = await import('@noble/hashes/argon2.js');
     const salt = Buffer.from(parts[1], 'base64');
     const digest = Buffer.from(parts[2], 'base64');
-    const actual = argon2id(input.password, salt, { m: 19456, t: 2, p: 1, dkLen: 32 });
+    const actual = argon2id(secret, salt, { m: 19456, t: 2, p: 1, dkLen: 32 });
     if (!timingSafeEqual(actual, digest)) return invalid();
     return json(200, passwordSessionView(account), [passwordSessionCookie(host, account, config.key, epoch())]);
   } catch {
@@ -1168,7 +1211,7 @@ async function handleBrowserRequest(event, context, readAccount, readPasswordAcc
   }
   switch (event.path) {
     case PASSWORD_LOGIN_PATH:
-      return method === 'POST' ? passwordLogin(event, config, host, login => readPasswordAccount(login, context))
+      return method === 'POST' ? passwordLogin(event, context, config, host, login => readPasswordAccount(login, context))
         : json(405, { error: 'METHOD_NOT_ALLOWED' });
     case DEXIE_TOKEN_PATH:
       return dexieTokens(event, config, host);
