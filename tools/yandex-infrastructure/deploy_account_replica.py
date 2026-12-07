@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import re
+from secrets import token_urlsafe
 import sys
 import time
 from urllib.parse import urlsplit
@@ -19,7 +20,7 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 from browser_auth_bootstrap import IAM_SERVICE_ACCOUNTS, LOCKBOX, RUNTIME_ACCOUNT_NAME, access_bindings
 from deploy_browser_auth import (
     RUNTIME_IAM_TOKEN_URL, TAG as BROWSER_AUTH_TAG, VERSIONS, YandexHttpError, function_bindings,
-    function_version_list, has_gateway_invoker, request_api, select_tagged_version, source_package,
+    function_version_list, has_gateway_invoker, nonce_bucket_name, request_api, select_tagged_version, source_package,
 )
 from password_cutover import close_legacy_password_registration
 from web_hosting import (
@@ -43,6 +44,9 @@ SOURCE = Path(__file__).with_name("account-replica")
 FILES = ("index.py", "replica_store.py", "requirements.txt", "schema.yql")
 SECRET_ENV = "MEZFIT_ACCOUNT_REPLICATION_SECRET"
 SECRET_KEY = "replication_secret"
+PIN_SECRET_NAME = "mezfit-browser-pin"
+PIN_SECRET_KEY = "pin_key"
+PIN_SECRET_ENV = "MEZFIT_BROWSER_PIN_KEY"
 BROWSER_FINGERPRINT = "MezFit browser OIDC code SHA256:"
 LEGACY_IDENTITY_TAG = re.compile(r"identity-[0-2]-[0-9a-f]{20}")
 BROWSER_VERSION_OPTIONS = ("connectivity", "logOptions", "concurrency", "metadataOptions", "storageMounts", "mounts")
@@ -98,15 +102,15 @@ def wait_database(api, database):
     raise WebHostingError("Account replica YDB did not become ready.")
 
 
-def pinned_secret(secret):
+def pinned_secret(secret, key=SECRET_KEY, environment_variable=SECRET_ENV):
     version = secret.get("currentVersion")
     if (secret.get("status") != "ACTIVE" or secret.get("deletionProtection") is not True
             or not isinstance(version, dict) or version.get("secretId") != secret["id"]
             or not resource_id(version.get("id")) or version.get("status") != "ACTIVE"
-            or version.get("payloadEntryKeys") != [SECRET_KEY]):
+            or version.get("payloadEntryKeys") != [key]):
         raise WebHostingError("Account replica Lockbox version or keys differ from the expected configuration.")
-    return [{"id": secret["id"], "versionId": version["id"], "key": SECRET_KEY,
-             "environmentVariable": SECRET_ENV}]
+    return [{"id": secret["id"], "versionId": version["id"], "key": key,
+             "environmentVariable": environment_variable}]
 
 
 def binding(role, account):
@@ -114,17 +118,24 @@ def binding(role, account):
 
 
 def ensure_binding(api, endpoint, observe, wanted, label):
+    ensure_bindings(api, endpoint, observe, [wanted], label)
+
+
+def ensure_bindings(api, endpoint, observe, wanted, label):
     before = observe()
-    if before == [wanted]:
-        return
-    if before:
+    if len(before) != len(set(json.dumps(item, sort_keys=True) for item in before)) or any(
+            item not in wanted for item in before):
         raise WebHostingError(f"{label}: unexpected access bindings.")
-    if observe():
+    missing = [item for item in wanted if item not in before]
+    if not missing:
+        return
+    if observe() != before:
         raise WebHostingError(f"{label}: access bindings changed concurrently.")
     await_operation(api, api(endpoint, label, {
-        "accessBindingDeltas": [{"action": "ADD", "accessBinding": wanted}],
+        "accessBindingDeltas": [{"action": "ADD", "accessBinding": item} for item in missing],
     }), label)
-    if observe() != [wanted]:
+    confirmed = observe()
+    if len(confirmed) != len(wanted) or any(item not in confirmed for item in wanted):
         raise WebHostingError(f"{label}: access bindings failed readback.")
 
 
@@ -211,7 +222,9 @@ def ensure_version(api, function_id, runtime_id, environment, secrets):
                 or (version.get("environment") != environment and (
                     not serving or not isinstance(version.get("environment"), dict)
                     or any(version["environment"].get(key) != environment[key] for key in ("YDB_ENDPOINT", "YDB_DATABASE"))))
-                or version.get("secrets") != secrets
+                or (version.get("secrets") != secrets and not (
+                    serving and len(secrets) == 2 and secrets[1]["environmentVariable"] == PIN_SECRET_ENV
+                    and version.get("secrets") == secrets[:1]))
                 or version.get("resources", {}).get("memory") != MEMORY
                 or version.get("executionTimeout") != TIMEOUT):
             raise WebHostingError("Account replica function version differs from the approved configuration.")
@@ -222,7 +235,8 @@ def ensure_version(api, function_id, runtime_id, environment, secrets):
         verify(old, serving=True)
         if not re.fullmatch(re.escape(FINGERPRINT) + r"[0-9a-f]{64}", old.get("description", "")):
             raise WebHostingError("Unexpected serving account replica version.")
-    candidate = old if old and old.get("description") == fingerprint and old.get("environment") == environment else None
+    candidate = old if (old and old.get("description") == fingerprint and old.get("environment") == environment
+                        and old.get("secrets") == secrets) else None
     if candidate:
         readiness_tag = ACCOUNT_REPLICA_TAG
     else:
@@ -451,7 +465,26 @@ def prepare_browser_version(api, function_id, fields, content, tag, versions, *,
     raise WebHostingError(f"{label}: existing candidate is still pending.")
 
 
-def activate_browser_identity(api, folder, gateway, spec, deploy_sa, browser_sa, endpoint, database_path, *, domains=()):
+def verify_pin_attempt_storage(bucket, token):
+    marker = hashlib.sha256(token_urlsafe(32).encode("ascii")).hexdigest()
+    url = f"https://storage.yandexcloud.net/{bucket}/used/{marker}"
+    headers = {"Authorization": f"Bearer {token}", "If-None-Match": "*"}
+    opener = build_opener(NoRedirect())
+    try:
+        with opener.open(Request(url, method="PUT", data=b"", headers=headers), timeout=5) as response:
+            if response.status != 200:
+                raise WebHostingError("PIN attempt storage did not accept the readiness marker.")
+        try:
+            with opener.open(Request(url, method="PUT", data=b"", headers=headers), timeout=5):
+                raise WebHostingError("PIN attempt storage allowed a duplicate readiness marker.")
+        except HTTPError as exc:
+            if exc.code != 412:
+                raise
+    except (URLError, TimeoutError):
+        raise WebHostingError("Browser runtime could not verify conditional PIN attempt storage.") from None
+
+
+def activate_browser_identity(api, folder, gateway, spec, deploy_sa, browser_sa, endpoint, database_path, *, domains=(), pin_secret=None):
     browser = find(api, FUNCTIONS, folder, "functions", NAME_BROWSER_AUTH_FUNCTION)
     if not browser or browser.get("status") != "ACTIVE" or not resource_id(browser.get("id")):
         raise WebHostingError("Existing active browser auth function is required.")
@@ -518,6 +551,9 @@ def activate_browser_identity(api, folder, gateway, spec, deploy_sa, browser_sa,
     password_enabled = os.environ.get("MEZFIT_PASSWORD_AUTH_ENABLED", "") or "false"
     if password_enabled not in {"true", "false"}:
         raise WebHostingError("MEZFIT_PASSWORD_AUTH_ENABLED must be true or false.")
+    pin_bucket = nonce_bucket_name(folder) if pin_secret else None
+    if pin_bucket and password_enabled == "true":
+        verify_pin_attempt_storage(pin_bucket, token)
     versions = remove_legacy_identity_tags(api, function_id, initial)
     for tag, current in serving.items():
         if (not current or not resource_id(current.get("id")) or current.get("status") != "ACTIVE"
@@ -534,14 +570,25 @@ def activate_browser_identity(api, folder, gateway, spec, deploy_sa, browser_sa,
                        "MEZFIT_PASSWORD_AUTH_ENABLED": password_enabled,
                        "MEZFIT_BROWSER_PASSWORD_ONLY": "true",
                        "MEZFIT_PASSWORD_HOSTS": ",".join(sorted(domains))}
-        if current.get("description") == fingerprint and current["environment"] == environment:
+        secrets = current["secrets"]
+        if pin_secret and tag == BROWSER_AUTH_TAG:
+            if environment.get("MEZFIT_BROWSER_CHALLENGE_BUCKET", pin_bucket) != pin_bucket:
+                raise WebHostingError("The browser-login tag points to an unexpected PIN attempt bucket.")
+            environment["MEZFIT_BROWSER_CHALLENGE_BUCKET"] = pin_bucket
+            previous_pin = [item for item in secrets if item.get("environmentVariable") == PIN_SECRET_ENV]
+            if previous_pin and previous_pin != [pin_secret]:
+                raise WebHostingError("The browser PIN key binding changed; credential migration is required.")
+            if not previous_pin:
+                secrets = [*secrets, pin_secret]
+        if (current.get("description") == fingerprint and current["environment"] == environment
+                and current["secrets"] == secrets):
             candidates[tag] = current
             continue
         fields = {key: current[key] for key in ("functionId", "runtime", "entrypoint", "resources",
                                                 "executionTimeout", "serviceAccountId", "secrets")}
         # Preserve version-level settings that may differ between the serving tags.
         fields.update({key: current[key] for key in BROWSER_VERSION_OPTIONS if current.get(key)})
-        fields.update(environment=environment, description=fingerprint)
+        fields.update(environment=environment, secrets=secrets, description=fingerprint)
         candidate, versions = prepare_browser_version(api, function_id, fields, content, tag, versions, folder=folder)
         candidates[tag] = candidate
 
@@ -652,6 +699,20 @@ def main():
                    lambda: access_bindings(api, secret["id"]),
                    binding("lockbox.payloadViewer", runtime_id), "Grant the runtime access to its Lockbox secret")
 
+    pin_key = find(api, LOCKBOX, folder, "secrets", PIN_SECRET_NAME)
+    if not pin_key:
+        pin_key = ensure(api, LOCKBOX, folder, "secrets", PIN_SECRET_NAME, deletionProtection=True,
+                         createVersion=True, versionPayloadEntries=[{
+                             "key": PIN_SECRET_KEY, "textValue": token_urlsafe(32),
+                         }])
+    if pin_key.get("description") != MANAGED or not resource_id(pin_key.get("id")):
+        raise WebHostingError("Unexpected existing browser PIN Lockbox secret.")
+    pin_secrets = pinned_secret(pin_key, PIN_SECRET_KEY, PIN_SECRET_ENV)
+    ensure_bindings(api, f"{LOCKBOX}/{pin_key['id']}:updateAccessBindings",
+                    lambda: access_bindings(api, pin_key["id"]),
+                    [binding("lockbox.payloadViewer", account) for account in (runtime_id, browser_runtime_id)],
+                    "Grant the registration and browser runtimes access to the PIN key")
+
     sys.path.insert(0, str(SOURCE))
     import ydb
 
@@ -667,18 +728,23 @@ def main():
     ensure_version(api, function_id, runtime_id, {
         "YDB_ENDPOINT": endpoint, "YDB_DATABASE": database_path,
         "MEZFIT_PASSWORD_AUTH_ENABLED": password_enabled, "MEZFIT_PASSWORD_HOSTS": ",".join(sorted(domains)),
-    }, secrets)
+    }, [*secrets, *pin_secrets])
     if function_bindings(api, function_id) != [binding("functions.functionInvoker", deploy_sa)]:
         raise WebHostingError("Function invocation bindings changed before Gateway activation.")
     current_secret = find(api, LOCKBOX, folder, "secrets", NAME)
     if not current_secret or pinned_secret(current_secret) != secrets:
         raise WebHostingError("Pinned Lockbox version changed before Gateway activation.")
+    current_pin_key = find(api, LOCKBOX, folder, "secrets", PIN_SECRET_NAME)
+    if not current_pin_key or pinned_secret(current_pin_key, PIN_SECRET_KEY, PIN_SECRET_ENV) != pin_secrets:
+        raise WebHostingError("Pinned PIN key version changed before Gateway activation.")
     configure_route(api, patch, folder, gateway, baseline, account_replica_route(function_id, deploy_sa))
     gateway, active_spec = gateway_state(api, folder)
     verify_unsigned_post(opener, gateway, folder, api)
     print("Account replica: schema and private runtime ready; exact Gateway POST verified (401 without caller secret).")
     browser_id = activate_browser_identity(
-        api, folder, gateway, active_spec, deploy_sa, browser_runtime_id, endpoint, database_path, domains=domains)
+        api, folder, gateway, active_spec, deploy_sa, browser_runtime_id, endpoint, database_path,
+        domains=domains, pin_secret=pin_secrets[0],
+    )
     configure_route(api, patch, folder, gateway, active_spec,
                     browser_password_login_route(browser_id, deploy_sa), path=PASSWORD_LOGIN_PATH)
     gateway, active_spec = gateway_state(api, folder)
