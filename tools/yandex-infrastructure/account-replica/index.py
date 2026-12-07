@@ -12,6 +12,8 @@ from uuid import uuid4
 from replica_store import ReplicaWriteError, connect, register_password_account, save, verify_schema
 
 PASSWORD_REGISTER_PATH = "/auth/password/register"
+PIN_KEY_ENV = "MEZFIT_BROWSER_PIN_KEY"
+PIN_HASH_PREFIX = "pin-v1:"
 SECRET_ENV = "MEZFIT_ACCOUNT_REPLICATION_SECRET"
 SECRET_PATTERN = re.compile(r"[A-Za-z0-9_-]{43}")
 MAX_SAFE_INTEGER = 2**53 - 1
@@ -219,14 +221,22 @@ def password_registration(event):
         if len(raw) > 1024:
             return error(400, "INVALID_REGISTRATION")
         data = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_fields)
-        if not isinstance(data, dict) or data.keys() != {"login", "password", "role"}:
+        if not isinstance(data, dict) or data.keys() not in (
+                {"login", "password", "role"}, {"login", "pin", "role"}):
             return error(400, "INVALID_REGISTRATION")
-        login, password, role = data["login"], data["password"], data["role"]
+        login, role = data["login"], data["role"]
         if (not isinstance(login, str) or not re.fullmatch(r"[A-Za-z0-9_]{1,32}", login)
-                or not isinstance(password, str) or not 8 <= len(password.encode("utf-16-le")) // 2 <= 128
                 or role not in ROLE_NAMES):
             return error(400, "INVALID_REGISTRATION")
-        password_bytes = password.encode("utf-8")
+        if "pin" in data:
+            pin = data["pin"]
+            if not isinstance(pin, str) or not re.fullmatch(r"[0-9]{4}", pin):
+                return error(400, "INVALID_REGISTRATION")
+        else:
+            password = data["password"]
+            if not isinstance(password, str) or not 8 <= len(password.encode("utf-16-le")) // 2 <= 128:
+                return error(400, "INVALID_REGISTRATION")
+            password_bytes = password.encode("utf-8")
     except (ValueError, RecursionError):
         return error(400, "INVALID_REGISTRATION")
 
@@ -234,7 +244,15 @@ def password_registration(event):
         from argon2.low_level import Type, hash_secret
         from secrets import token_bytes
 
-        verifier = hash_secret(password_bytes, token_bytes(16), time_cost=2,
+        prefix = ""
+        if "pin" in data:
+            key = os.environ.get(PIN_KEY_ENV, "")
+            if not SECRET_PATTERN.fullmatch(key):
+                return error(503, "REGISTRATION_UNAVAILABLE")
+            # A copy of the database alone must not disclose the short PIN.
+            password_bytes = hmac.digest(key.encode("ascii"), b"mezfit-pin-v1:" + pin.encode("ascii"), "sha256")
+            prefix = PIN_HASH_PREFIX
+        verifier = prefix + hash_secret(password_bytes, token_bytes(16), time_cost=2,
                                memory_cost=19456, parallelism=1, hash_len=32, type=Type.ID).decode("ascii")
         snapshot = json.dumps({"user": None, "roles": [role]}, sort_keys=True, separators=(",", ":"))
         account_id = register_password_account(runtime_store(), login.lower(), verifier, snapshot)
@@ -258,6 +276,9 @@ def handler(event, context):
     query = event.get("queryStringParameters")
     if event.get("httpMethod") == "GET" and isinstance(query, dict) and query.get("readiness") == "1":
         try:
+            if (os.environ.get("MEZFIT_PASSWORD_AUTH_ENABLED") == "true"
+                    and not SECRET_PATTERN.fullmatch(os.environ.get(PIN_KEY_ENV, ""))):
+                return error(503, "REPLICA_NOT_READY")
             verify_schema(runtime_store())
         except Exception:
             return error(503, "REPLICA_NOT_READY")
