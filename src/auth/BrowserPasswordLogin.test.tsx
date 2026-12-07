@@ -29,6 +29,7 @@ it('opens the credential form directly without preparing any provider choice', a
   expect(screen.queryByRole('button', { name: /Telegram/ })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Войти по логину и паролю' })).toBeNull();
   fireEvent.change(screen.getByLabelText('Логин'), { target: { value: 'example' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Войти с паролем' }));
   fireEvent.change(screen.getByLabelText('Пароль'), { target: { value: 'fixture-password' } });
   await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Войти' })));
   expect(loginBrowserAccount).toHaveBeenCalledWith(
@@ -37,15 +38,15 @@ it('opens the credential form directly without preparing any provider choice', a
   expect(onPasswordSession).toHaveBeenCalledExactlyOnceWith(identity);
 });
 
-it('opens registration directly from the form and can return without retaining the password', async () => {
+it('opens registration directly from the form and can return without retaining the PIN', async () => {
   vi.mocked(getBrowserSession).mockResolvedValue(null);
   render(<BrowserPasswordLogin onPasswordSession={vi.fn()} />);
   fireEvent.click(await screen.findByRole('button', { name: 'Зарегистрироваться' }));
   expect(screen.getByRole('button', { name: 'Создать аккаунт' })).toBeTruthy();
-  fireEvent.change(screen.getByLabelText('Пароль'), { target: { value: 'fixture-password' } });
+  fireEvent.change(screen.getByLabelText('Придумайте PIN-код'), { target: { value: '0123' } });
   fireEvent.click(screen.getByRole('button', { name: 'Вернуться ко входу' }));
   expect(screen.getByRole('button', { name: 'Войти' })).toBeTruthy();
-  expect(screen.queryByDisplayValue('fixture-password')).toBeNull();
+  expect(screen.queryByDisplayValue('0123')).toBeNull();
   expect(registerBrowserAccount).not.toHaveBeenCalled();
   expect(loginBrowserAccount).not.toHaveBeenCalled();
 });
