@@ -121,24 +121,30 @@ export function CoachInviteDialog({
     else setActionError('Автоматическое копирование недоступно. Выделите ссылку ниже и скопируйте вручную.');
   };
 
+  const actions = (
+    <>
+      {!previewManualFallback ? <>
+        {!browser || canShare ? <MezfitDialogButton strong disabled={revokeBusy} onClick={() => void share()}>
+          {browser ? 'Поделиться' : 'Отправить в Telegram'}
+        </MezfitDialogButton> : null}
+        <MezfitDialogButton strong={browser && !canShare} disabled={copyBusy || revokeBusy} onClick={() => { void copy(); }}>
+          Копировать ссылку
+        </MezfitDialogButton>
+      </> : null}
+      {showManualFallback ? <MezfitDialogButton disabled={copyBusy} onClick={copyVisibleText}>Скопировать текст</MezfitDialogButton> : null}
+      {browser && <MezfitDialogButton disabled={revokeBusy || copyBusy} onClick={() => void revoke()}>
+        {revokeBusy ? 'Отзываем…' : 'Отозвать ссылку'}
+      </MezfitDialogButton>}
+    </>
+  );
+
   return (
     <MezfitDialog
       opened={Boolean(url)}
       title="Пригласить клиента"
-      content={<Text variant="body">{browser ? 'Поделитесь ссылкой с клиентами. Она действует 30 дней.'
+      content={<Text variant="body">{browser ? 'Ссылка действует 30 дней.'
         : 'Отправьте ссылку клиенту в Telegram. Ею могут воспользоваться несколько клиентов в течение 30 дней.'}</Text>}
-      buttons={<>
-        {!previewManualFallback ? <>
-          {!browser || canShare ? <MezfitDialogButton strong disabled={revokeBusy} onClick={() => void share()}>
-            {browser ? 'Поделиться приглашением' : 'Отправить в Telegram'}
-          </MezfitDialogButton> : null}
-          <MezfitDialogButton strong={browser && !canShare} disabled={copyBusy || revokeBusy} onClick={() => { void copy(); }}>Копировать ссылку</MezfitDialogButton>
-        </> : null}
-        {showManualFallback ? <MezfitDialogButton disabled={copyBusy} onClick={copyVisibleText}>Скопировать текст</MezfitDialogButton> : null}
-        {browser && <MezfitDialogButton disabled={revokeBusy || copyBusy} onClick={() => void revoke()}>
-          {revokeBusy ? 'Отзываем…' : 'Отозвать ссылку'}
-        </MezfitDialogButton>}
-      </>}
+      buttons={browser ? <div className="grid w-full grid-cols-1 gap-2">{actions}</div> : actions}
       onBackdropClick={revokeBusy ? undefined : onClose}
       role="alertdialog"
       aria-modal="true"
