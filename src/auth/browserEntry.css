@@ -1,6 +1,11 @@
 @import '../ui/html-entry/entry.css';
+@import './browserPin.css';
 
-#browser-entry { display: none; }
+#browser-entry {
+  --browser-pin-border: #525258;
+  --browser-pin-surface: #17171a;
+  display: none;
+}
 [data-browser-entry]:not([data-browser-invite]) #browser-entry { display: grid; }
 [data-browser-entry]:not([data-browser-invite]) #root { visibility: hidden; }
 

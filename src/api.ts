@@ -481,13 +481,12 @@ export async function logoutBrowserSession(): Promise<void> {
   }
 }
 
-interface PasswordCredentials {
-  login: string;
-  password: string;
-}
+type BrowserCredentials = { login: string } & (
+  { password: string; pin?: never } | { pin: string; password?: never }
+);
 
 export async function registerBrowserAccount(
-  input: PasswordCredentials & { role: Role }, signal: AbortSignal,
+  input: BrowserCredentials & { role: Role }, signal: AbortSignal,
 ): Promise<void> {
   const response = await fetch('/auth/password/register', {
     method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal,
@@ -501,7 +500,7 @@ export async function registerBrowserAccount(
 }
 
 export async function loginBrowserAccount(
-  input: PasswordCredentials, signal: AbortSignal,
+  input: BrowserCredentials, signal: AbortSignal,
   options?: { bindSessionToLogin: boolean },
 ): Promise<PasswordBrowserIdentity> {
   const response = await fetch('/auth/password/login', {

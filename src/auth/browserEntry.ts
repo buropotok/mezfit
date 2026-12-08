@@ -1,5 +1,6 @@
 import { ApiError, getBrowserSession, loginBrowserAccount, registerBrowserAccount } from '../api';
 import { openLiquidEntry } from '../ui/html-entry/liquidEntry';
+import { BROWSER_PIN_ERROR, BROWSER_PIN_MISMATCH, isBrowserPin, normalizeBrowserPin } from './browserPin';
 import type { PasswordBrowserIdentity } from './browserSession';
 
 const REQUEST_TIMEOUT_MS = 15_000;
@@ -17,6 +18,10 @@ export function openBrowserEntry(entry: HTMLElement, invitation?: InvitationLogi
   const form = entry.querySelector<HTMLFormElement>('form')!;
   const login = entry.querySelector<HTMLInputElement>('#browser-entry-login')!;
   const password = entry.querySelector<HTMLInputElement>('#browser-entry-password')!;
+  const pin = entry.querySelector<HTMLInputElement>('#browser-entry-pin')!;
+  const pinLabel = entry.querySelector<HTMLElement>('#browser-entry-pin-label')!;
+  const confirmation = entry.querySelector<HTMLInputElement>('#browser-entry-confirmation')!;
+  const legacyToggle = entry.querySelector<HTMLButtonElement>('#browser-entry-legacy-toggle')!;
   const roles = entry.querySelector<HTMLFieldSetElement>('#browser-entry-roles')!;
   const submit = entry.querySelector<HTMLButtonElement>('#browser-entry-submit')!;
   const toggle = entry.querySelector<HTMLButtonElement>('#browser-entry-toggle')!;
@@ -25,15 +30,42 @@ export function openBrowserEntry(entry: HTMLElement, invitation?: InvitationLogi
   const formError = entry.querySelector<HTMLElement>('#browser-entry-form-error')!;
   const origin = entry.querySelector<HTMLImageElement>('.liquid-entry__origin')!;
   let mode: 'login' | 'register' = 'login';
+  let legacyPassword = false;
   let active: AbortController | undefined;
   let registeredLogin: string | null = null;
 
+  function updatePin(input: HTMLInputElement, value: string) {
+    input.value = normalizeBrowserPin(value);
+    input.parentElement!.dataset.length = String(input.value.length);
+  }
+
+  function clearSecrets() {
+    password.value = '';
+    updatePin(pin, '');
+    updatePin(confirmation, '');
+  }
+
+  function updateControls(busy: boolean) {
+    password.closest('label')!.hidden = !legacyPassword;
+    pin.closest('label')!.hidden = legacyPassword;
+    confirmation.closest('label')!.hidden = mode !== 'register';
+    password.disabled = busy || !legacyPassword;
+    pin.disabled = busy || legacyPassword;
+    confirmation.disabled = busy || mode !== 'register';
+    legacyToggle.hidden = mode === 'register';
+    legacyToggle.textContent = legacyPassword ? 'Войти с PIN-кодом' : 'Войти с паролем';
+    for (const control of [login, roles, submit, toggle, legacyToggle]) control.disabled = busy;
+  }
+
   function setMode(next: typeof mode) {
     mode = next;
+    legacyPassword = false;
     const registering = next === 'register';
     title.textContent = registering ? 'Регистрация' : 'Вход в Mezfit';
-    password.value = '';
-    password.autocomplete = registering ? 'new-password' : 'current-password';
+    pinLabel.textContent = registering ? 'Придумайте PIN-код' : 'PIN-код';
+    pin.autocomplete = registering ? 'new-password' : 'current-password';
+    clearSecrets();
+    updateControls(Boolean(active));
     roles.hidden = !registering || Boolean(invitation);
     submit.textContent = registering ? 'Создать аккаунт' : 'Войти';
     toggle.textContent = registering ? 'Вернуться ко входу' : 'Зарегистрироваться';
@@ -69,13 +101,13 @@ export function openBrowserEntry(entry: HTMLElement, invitation?: InvitationLogi
     function cancel() {
       active?.abort();
       active = undefined;
-      password.value = '';
+      clearSecrets();
       finish(null);
     }
     invitation?.signal.addEventListener('abort', cancel, { once: true });
 
     function enter(identity: PasswordBrowserIdentity) {
-      password.value = '';
+      clearSecrets();
       form.hidden = true;
       checking.textContent = 'Открываем Mezfit…';
       checking.hidden = false;
@@ -118,10 +150,21 @@ export function openBrowserEntry(entry: HTMLElement, invitation?: InvitationLogi
       event.preventDefault();
       if (active) return;
       const role = invitation ? 'client' : new FormData(form).get('role');
-      const credentials = { login: login.value, password: password.value };
-      if (!/^[A-Za-z0-9_]{1,32}$/.test(credentials.login)
-        || credentials.password.length < 8 || credentials.password.length > 128) {
-        formError.textContent = 'Логин — до 32 латинских букв, цифр или знаков _. Пароль — от 8 до 128 символов.';
+      const credentials = legacyPassword
+        ? { login: login.value, password: password.value }
+        : { login: login.value, pin: pin.value };
+      let validationError = '';
+      if (!/^[A-Za-z0-9_]{1,32}$/.test(credentials.login)) {
+        validationError = 'Логин — до 32 латинских букв, цифр или знаков _.';
+      } else if (legacyPassword && (password.value.length < 8 || password.value.length > 128)) {
+        validationError = 'Пароль — от 8 до 128 символов.';
+      } else if (!legacyPassword && !isBrowserPin(pin.value)) {
+        validationError = BROWSER_PIN_ERROR;
+      } else if (mode === 'register' && pin.value !== confirmation.value) {
+        validationError = BROWSER_PIN_MISMATCH;
+      }
+      if (validationError) {
+        formError.textContent = validationError;
         formError.hidden = false;
         return;
       }
@@ -129,7 +172,7 @@ export function openBrowserEntry(entry: HTMLElement, invitation?: InvitationLogi
       const request = new AbortController();
       active = request;
       const timeout = window.setTimeout(() => request.abort(), REQUEST_TIMEOUT_MS);
-      for (const control of [login, password, roles, submit, toggle]) control.disabled = true;
+      updateControls(true);
       submit.textContent = 'Подождите…';
       formError.hidden = true;
 
@@ -159,28 +202,38 @@ export function openBrowserEntry(entry: HTMLElement, invitation?: InvitationLogi
         if (listeners.signal.aborted) return;
         formError.textContent = status === 409 && mode === 'register' ? 'Этот логин уже занят.'
           : status === 409 ? 'Аккаунт изменился. Вернитесь к приглашению.'
-          : status === 400 ? 'Проверьте логин и пароль.'
-          : status === 401 ? 'Неверный логин или пароль.'
+          : status === 400 ? (legacyPassword ? 'Проверьте логин и пароль.' : 'Проверьте логин и PIN-код.')
+          : status === 401 ? (legacyPassword ? 'Неверный логин или пароль.' : 'Неверный логин или PIN-код.')
+          : status === 429 ? 'Слишком много попыток. Попробуйте позже.'
           : mode === 'register' ? 'Регистрация временно недоступна.' : 'Вход временно недоступен.';
         formError.hidden = false;
       } finally {
         window.clearTimeout(timeout);
         if (active === request) {
           active = undefined;
-          for (const control of [login, password, roles, submit, toggle]) control.disabled = false;
+          updateControls(false);
           submit.textContent = mode === 'register' ? 'Создать аккаунт' : 'Войти';
         }
       }
     }
 
     const options = { signal: listeners.signal };
+    for (const input of [pin, confirmation]) {
+      input.addEventListener('input', () => updatePin(input, input.value), options);
+    }
+    legacyToggle.addEventListener('click', () => {
+      legacyPassword = !legacyPassword;
+      clearSecrets();
+      updateControls(false);
+      formError.hidden = true;
+      created.hidden = true;
+    }, options);
     retry.addEventListener('click', () => { void checkSession(); }, options);
     toggle.addEventListener('click', () => { setMode(mode === 'login' ? 'register' : 'login'); }, options);
     form.addEventListener('submit', event => { void submitCredentials(event); }, options);
     if (invitation) {
       setMode('login');
       login.value = '';
-      for (const control of [login, password, roles, submit, toggle]) control.disabled = false;
       recover.hidden = true;
       checking.hidden = true;
       form.hidden = false;
@@ -189,6 +242,7 @@ export function openBrowserEntry(entry: HTMLElement, invitation?: InvitationLogi
         back.addEventListener('click', cancel, options);
       }
     } else {
+      setMode('login');
       void checkSession();
     }
   });

@@ -320,16 +320,32 @@
               <button id="browser-entry-retry" type="button" class="liquid-entry__action type-body">Повторить проверку</button>
             </div>
             <form method="post" class="liquid-entry__stack" hidden>
-              <p id="browser-entry-created" class="type-body" role="status" hidden>Аккаунт создан. Войдите с тем же логином и паролем.</p>
+              <p id="browser-entry-created" class="type-body" role="status" hidden>Аккаунт создан. Войдите с тем же логином и PIN-кодом.</p>
               <label class="browser-entry__field type-footnote" for="browser-entry-login">
                 Логин
                 <input id="browser-entry-login" class="browser-entry__input type-body" name="username"
                   autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="32" required />
               </label>
-              <label class="browser-entry__field type-footnote" for="browser-entry-password">
+              <label id="browser-entry-pin-field" class="browser-pin type-footnote">
+                <span id="browser-entry-pin-label">PIN-код</span>
+                <span class="browser-pin__control" data-length="0">
+                  <span class="browser-pin__cells" aria-hidden="true"><span></span><span></span><span></span><span></span></span>
+                  <input id="browser-entry-pin" class="browser-pin__input" name="pin" type="password"
+                    inputmode="numeric" autocomplete="current-password" maxlength="4" pattern="[0-9]{4}" required />
+                </span>
+              </label>
+              <label id="browser-entry-confirmation-field" class="browser-pin type-footnote" hidden>
+                Повторите PIN-код
+                <span class="browser-pin__control" data-length="0">
+                  <span class="browser-pin__cells" aria-hidden="true"><span></span><span></span><span></span><span></span></span>
+                  <input id="browser-entry-confirmation" class="browser-pin__input" type="password"
+                    inputmode="numeric" autocomplete="new-password" maxlength="4" pattern="[0-9]{4}" required disabled />
+                </span>
+              </label>
+              <label id="browser-entry-password-field" class="browser-entry__field type-footnote" for="browser-entry-password" hidden>
                 Пароль
                 <input id="browser-entry-password" class="browser-entry__input type-body" name="password"
-                  type="password" autocomplete="current-password" minlength="8" maxlength="128" required />
+                  type="password" autocomplete="current-password" minlength="8" maxlength="128" required disabled />
               </label>
               <fieldset id="browser-entry-roles" class="browser-entry__roles type-body" hidden>
                 <legend class="type-footnote">Роль</legend>
@@ -339,6 +355,7 @@
               <p id="browser-entry-form-error" class="type-body" role="alert" hidden></p>
               <button id="browser-entry-submit" type="submit"
                 class="liquid-entry__action liquid-entry__action--primary type-body">Войти</button>
+              <button id="browser-entry-legacy-toggle" type="button" class="liquid-entry__action type-body">Войти с паролем</button>
               <button id="browser-entry-toggle" type="button" class="liquid-entry__action type-body">Зарегистрироваться</button>
             </form>
             <button id="browser-entry-invite-back" type="button" class="liquid-entry__action type-body" hidden>Вернуться к приглашению</button>

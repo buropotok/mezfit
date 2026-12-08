@@ -23,7 +23,8 @@ it('uses the standard HTML form with a client registration and an explicit retur
   document.body.appendChild(entry);
   const form = entry.querySelector('form')!;
   const login = entry.querySelector<HTMLInputElement>('#browser-entry-login')!;
-  const password = entry.querySelector<HTMLInputElement>('#browser-entry-password')!;
+  const pin = entry.querySelector<HTMLInputElement>('#browser-entry-pin')!;
+  const confirmation = entry.querySelector<HTMLInputElement>('#browser-entry-confirmation')!;
   const toggle = entry.querySelector<HTMLButtonElement>('#browser-entry-toggle')!;
   const roles = entry.querySelector<HTMLFieldSetElement>('#browser-entry-roles')!;
   const back = entry.querySelector<HTMLButtonElement>('#browser-entry-invite-back')!;
@@ -34,17 +35,19 @@ it('uses the standard HTML form with a client registration and an explicit retur
   toggle.click();
   expect(roles.hidden).toBe(true);
   login.value = 'new_client';
-  password.value = 'fixture-password';
+  pin.value = '0123';
+  confirmation.value = '0123';
   form.dispatchEvent(new Event('submit', { cancelable: true }));
   await Promise.resolve();
   expect(registerBrowserAccount).toHaveBeenCalledWith({
-    login: 'new_client', password: 'fixture-password', role: 'client',
+    login: 'new_client', pin: '0123', role: 'client',
   }, expect.any(AbortSignal));
   expect(loginBrowserAccount).not.toHaveBeenCalled();
 
   back.click();
   await expect(opened).resolves.toBeNull();
-  expect(password.value).toBe('');
+  expect(pin.value).toBe('');
+  expect(confirmation.value).toBe('');
   const reopened = openBrowserEntry(entry, { signal: new AbortController().signal });
   back.click();
   await expect(reopened).resolves.toBeNull();
