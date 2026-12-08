@@ -4,6 +4,7 @@ import { DISCUSSION_MEDIA_KEY_PATTERN, DISCUSSION_PHOTO_PREVIEW_MAX_BYTES,
 import type { DiscussionMediaDraft } from '../data/cloud/discussion-media';
 import { createDirectMediaKey, validateDirectMedia } from './directMediaUpload';
 import { MediaPipelineTrace, metric } from './mediaPipelineDiagnostic';
+import { prepareVideoExport } from './prepareVideoExport';
 import { getVideoHardwareAccelerationPreference } from './videoHardwareAccelerationPreference';
 import type { MediaPipelineDiagnosticCode } from '../../shared/video-recording-diagnostic';
 
@@ -103,20 +104,45 @@ function encodeVideoPreview(canvas: HTMLCanvasElement, type: string, quality: nu
   });
 }
 
-async function createDiscussionVideoPreview(file: Blob, duration: number, note: boolean, signal: AbortSignal, trace: MediaPipelineTrace) {
+async function createDiscussionVideoPreview(source: File, duration: number, note: boolean, signal: AbortSignal, trace: MediaPipelineTrace) {
   trace.start('preview', 'previewMs');
   trace.fail('VIDEO_PREVIEW_FRAME_FAILED');
   signal.throwIfAborted();
   const video = document.createElement('video');
   const canvas = document.createElement('canvas');
-  const url = URL.createObjectURL(file);
+  let file = source;
+  let url = URL.createObjectURL(file);
+  const loadFrame = () => {
+    const ready = decodedFrame(video, signal);
+    video.src = url;
+    return ready;
+  };
+  const releaseSource = () => {
+    video.removeAttribute('src');
+    video.load();
+    URL.revokeObjectURL(url);
+  };
   try {
     video.preload = 'auto';
     video.playsInline = true;
     video.muted = true;
-    const ready = decodedFrame(video, signal);
-    video.src = url;
-    await ready;
+    try {
+      await loadFrame();
+    } catch (reason) {
+      signal.throwIfAborted();
+      // Some browser recordings have a fragmented MP4 header that the native player cannot open.
+      const playable = await prepareVideoExport(file, signal).catch(() => {
+        signal.throwIfAborted();
+        throw reason;
+      });
+      signal.throwIfAborted();
+      if (playable === file) throw reason;
+      const playableUrl = URL.createObjectURL(playable);
+      releaseSource();
+      file = playable;
+      url = playableUrl;
+      await loadFrame();
+    }
 
     const maxDuration = note ? 60 : 180;
     const measured = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : duration;
@@ -176,18 +202,16 @@ async function createDiscussionVideoPreview(file: Blob, duration: number, note: 
         }
         signal.throwIfAborted();
         if (!blob || blob.type !== format || !blob.size || blob.size > DISCUSSION_PHOTO_PREVIEW_MAX_BYTES) continue;
-        if (blob.size <= 50 * 1024) return { thumbnail: blob, duration: playbackDuration };
+        if (blob.size <= 50 * 1024) return { file, thumbnail: blob, duration: playbackDuration };
         if (!bounded || blob.size < bounded.size) bounded = blob;
       } finally {
         thumb.width = thumb.height = 0;
       }
     }
-    if (bounded) return { thumbnail: bounded, duration: playbackDuration };
+    if (bounded) return { file, thumbnail: bounded, duration: playbackDuration };
     throw preparationError('Не удалось создать обложку видео. Выберите другой файл.');
   } finally {
-    video.removeAttribute('src');
-    video.load();
-    URL.revokeObjectURL(url);
+    releaseSource();
     canvas.width = canvas.height = 0;
   }
 }
@@ -383,15 +407,17 @@ export async function prepareDiscussionVideoPair(
     trace.fail('VIDEO_ATTACHMENT_KEY_FAILED');
     trace.fields.pipelineStage = 'metadata';
     const { thumbnail } = preview;
+    const full = note ? file : preview.file;
     const id = DISCUSSION_MEDIA_KEY_PATTERN.exec(createDirectMediaKey())?.[3];
     if (!id) throw preparationError('Не удалось создать ключ вложения.');
     const prefix = `mvp-media/${await discussionMediaSenderPrefix(accountId)}`;
     controller.signal.throwIfAborted();
-    const mimeType = validateDirectMedia(file);
+    const mimeType = validateDirectMedia(full);
+    trace.fields.outputSizeBytes = metric(full.size);
     delete trace.fields.failureReason;
-    return { file, thumbnail, metadata: {
+    return { file: full, thumbnail, metadata: {
       id, storageKey: `${prefix}/full/${id}`, mediaType: note ? 'video-note' : 'video',
-      mimeType, sizeBytes: file.size, durationSeconds: preview.duration, fileName: file.name,
+      mimeType, sizeBytes: full.size, durationSeconds: preview.duration, fileName: full.name,
       uploadState: 'uploading',
       preview: { storageKey: `${prefix}/preview/${id}`, mimeType: thumbnail.type, sizeBytes: thumbnail.size },
     } };
