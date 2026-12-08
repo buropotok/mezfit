@@ -342,11 +342,6 @@
                     inputmode="numeric" autocomplete="new-password" maxlength="4" pattern="[0-9]{4}" required disabled />
                 </span>
               </label>
-              <label id="browser-entry-password-field" class="browser-entry__field type-footnote" for="browser-entry-password" hidden>
-                Пароль
-                <input id="browser-entry-password" class="browser-entry__input type-body" name="password"
-                  type="password" autocomplete="current-password" minlength="8" maxlength="128" required disabled />
-              </label>
               <fieldset id="browser-entry-roles" class="browser-entry__roles type-body" hidden>
                 <legend class="type-footnote">Роль</legend>
                 <label><input type="radio" name="role" value="client" checked /> Клиент</label>
@@ -355,7 +350,6 @@
               <p id="browser-entry-form-error" class="type-body" role="alert" hidden></p>
               <button id="browser-entry-submit" type="submit"
                 class="liquid-entry__action liquid-entry__action--primary type-body">Войти</button>
-              <button id="browser-entry-legacy-toggle" type="button" class="liquid-entry__action type-body">Войти с паролем</button>
               <button id="browser-entry-toggle" type="button" class="liquid-entry__action type-body">Зарегистрироваться</button>
             </form>
             <button id="browser-entry-invite-back" type="button" class="liquid-entry__action type-body" hidden>Вернуться к приглашению</button>
