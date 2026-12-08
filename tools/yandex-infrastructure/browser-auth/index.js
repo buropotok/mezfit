@@ -20,6 +20,7 @@ const LOGIN_URL_PATH = '/auth/telegram-login';
 const LOGIN_URL_HOST = 'mezfit.online';
 const LOGIN_URL_TTL = 120;
 const LOGIN_URL_PURPOSE = 'telegram-login-url';
+const ACCOUNT_REPLICA_PATH = '/api/internal/account-replication';
 const PASSWORD_LOGIN_PATH = '/auth/password/login';
 const WEB_INVITE_PATH = '/api/browser-invitations';
 const PASSWORD_BODY_LIMIT = 1024;
@@ -43,7 +44,7 @@ const ACCOUNT_LOOKUP = `
 `;
 const PASSWORD_ACCOUNT_LOOKUP = `
   DECLARE $login AS Utf8;
-  SELECT telegram_id AS user_id, external_telegram_id, identity_state, snapshot, login, pass_hash
+  SELECT telegram_id AS user_id, external_telegram_id, identity_state, snapshot, login, pass_hash, browser_pin_hash
   FROM account_replica VIEW account_login_idx
   WHERE login = $login
   LIMIT 2;
@@ -626,18 +627,30 @@ function passwordAuthEnabled() {
 }
 
 function validPasswordAccount(account) {
-  return canonicalAccountId(account.userId) && Number(account.userId) >= PASSWORD_USER_ID_MIN
-    && typeof account.login === 'string' && /^[a-z0-9_]{1,32}$/.test(account.login)
-    && (account.role === 'client' || account.role === 'coach');
+  if (!canonicalAccountId(account.userId) || typeof account.login !== 'string'
+      || !/^[a-z0-9_]{1,32}$/.test(account.login) || !['client', 'coach'].includes(account.role)) return false;
+  if (account.linkedTelegramAccount === true) {
+    return Number(account.userId) < PASSWORD_USER_ID_MIN && Array.isArray(account.roles)
+      && account.roles.length > 0 && account.roles.length <= 2
+      && new Set(account.roles).size === account.roles.length
+      && account.roles.every(role => role === 'client' || role === 'coach')
+      && account.roles.includes(account.role);
+  }
+  return account.linkedTelegramAccount === undefined && Number(account.userId) >= PASSWORD_USER_ID_MIN;
 }
 
-function passwordSessionView({ userId, login, role }) {
-  return { authenticated: true, userId, login, role, name: login, telegramUserId: null };
+function passwordSessionView(account) {
+  const { userId, login, role, linkedTelegramAccount, roles } = account;
+  return { authenticated: true, userId, login, role, name: login, telegramUserId: null,
+    ...(linkedTelegramAccount === true ? { linkedTelegramAccount, roles } : {}),
+    ...(account.pinConfigured === true ? { pinConfigured: true } : {}) };
 }
 
 function passwordSessionCookie(host, account, key, now) {
   return cookie(COOKIE_SESSION, signed({
     version: 3, host, userId: account.userId, login: account.login, role: account.role,
+    ...(account.linkedTelegramAccount === true ? { linkedTelegramAccount: true, roles: account.roles } : {}),
+    ...(account.pinConfigured === true ? { pinConfigured: true } : {}),
     iat: now, exp: now + SESSION_TTL,
   }, key), SESSION_TTL);
 }
@@ -673,56 +686,134 @@ async function reservePinAttempt(context, bucket, userId, now) {
   return false;
 }
 
+function passwordAccountFromRow(row, login) {
+  if (!row || row.login !== login || row.identity_state !== 'active'
+      || typeof row.pass_hash !== 'string' || typeof row.snapshot !== 'string') return null;
+  const snapshot = JSON.parse(row.snapshot);
+  if (!Array.isArray(snapshot?.roles)) return null;
+  const account = { userId: row.user_id, login, role: snapshot.roles[0] };
+  if (row.external_telegram_id != null) {
+    if (row.external_telegram_id !== row.user_id
+        || snapshot.user?.telegramUserId !== row.external_telegram_id) return null;
+    Object.assign(account, { linkedTelegramAccount: true, roles: snapshot.roles });
+  } else if (snapshot.user !== null || snapshot.roles.length !== 1) return null;
+  return validPasswordAccount(account) ? account : null;
+}
+
+function isPin(pin) {
+  return typeof pin === 'string' && pin.length === 4 && /^[0-9]{4}$/.test(pin);
+}
+
+function isPassword(password) {
+  return typeof password === 'string' && password.length >= 8 && password.length <= 128;
+}
+
+function pinKey() {
+  const key = process.env.MEZFIT_BROWSER_PIN_KEY || '';
+  if (key.length !== 43 || !/^[A-Za-z0-9_-]+$/.test(key)) throw new Error('PIN_KEY_UNAVAILABLE');
+  return key;
+}
+
+function keyedPin(pin, key) {
+  return createHmac('sha256', key).update('mezfit-pin-v1:' + pin).digest();
+}
+
+const invalidPassword = () => json(401, { error: 'INVALID_CREDENTIALS' });
+const passwordUnavailable = () => json(503, { error: 'ACCOUNT_IDENTITY_UNAVAILABLE' });
+
+async function limitPasswordCheck(context, userId) {
+  const now = epoch();
+  if (await reservePinAttempt(context, process.env.MEZFIT_BROWSER_CHALLENGE_BUCKET, userId, now)) return null;
+  const response = json(429, { error: 'PIN_ATTEMPTS_LIMITED' });
+  response.headers['Retry-After'] = String(PIN_ATTEMPT_WINDOW - now % PIN_ATTEMPT_WINDOW);
+  return response;
+}
+
+async function validatePasswordVerifier(verifier, secret) {
+  const parts = PASSWORD_VERIFIER.exec(verifier);
+  if (!parts) return false;
+  const { argon2id } = await import('@noble/hashes/argon2.js');
+  const salt = Buffer.from(parts[1], 'base64');
+  const digest = Buffer.from(parts[2], 'base64');
+  const actual = argon2id(secret, salt, { m: 19456, t: 2, p: 1, dkLen: 32 });
+  return timingSafeEqual(actual, digest);
+}
+
+async function changeBrowserPin(input, event, context, config, host, readPasswordAccount) {
+  if (Object.keys(input).length !== 3 || !isPassword(input.currentPassword) || !isPin(input.newPin)) {
+    return json(400, { error: 'INVALID_REQUEST' });
+  }
+  const session = passwordSession(event, config, host, epoch());
+  if (!session) return json(401, { error: 'SESSION_REQUIRED' });
+  const rows = await readPasswordAccount(session.login);
+  if (!Array.isArray(rows) || rows.length > 1) return passwordUnavailable();
+  const row = rows[0];
+  const account = passwordAccountFromRow(row, session.login);
+  if (!account || account.userId !== session.userId) return invalidPassword();
+  if (row.browser_pin_hash != null || row.pass_hash.startsWith(PIN_HASH_PREFIX)) {
+    return json(409, { error: 'PASSWORD_CHANGED' });
+  }
+  const limited = await limitPasswordCheck(context, account.userId);
+  if (limited) return limited;
+  if (!await validatePasswordVerifier(row.pass_hash, input.currentPassword)) return invalidPassword();
+
+  const key = pinKey();
+  const { argon2id } = await import('@noble/hashes/argon2.js');
+  const salt = randomBytes(16);
+  const digest = argon2id(keyedPin(input.newPin, key), salt, { m: 19456, t: 2, p: 1, dkLen: 32 });
+  const base64 = bytes => Buffer.from(bytes).toString('base64').replace(/=+$/, '');
+  const pinHash = PIN_HASH_PREFIX + '$argon2id$v=19$m=19456,t=2,p=1$' + base64(salt) + '$' + base64(digest);
+  const body = JSON.stringify({ userId: account.userId, login: account.login, expectedHash: row.pass_hash,
+    pinHash, iat: epoch() });
+  const signature = createHmac('sha256', key).update('mezfit-pin-change-v1:').update(body).digest('hex');
+  const response = await fetch('https://mezfit.online' + ACCOUNT_REPLICA_PATH, {
+    method: 'POST', body, redirect: 'error', signal: AbortSignal.timeout(6000),
+    headers: { 'Content-Type': 'application/json', 'X-Mezfit-Pin-Change': signature },
+  });
+  if (response.status === 409) return json(409, { error: 'PASSWORD_CHANGED' });
+  if (!response.ok || (await response.json())?.changed !== true) return passwordUnavailable();
+  return json(200, { changed: true }, [
+    passwordSessionCookie(host, { ...account, pinConfigured: true }, config.key, epoch()),
+  ]);
+}
+
 async function passwordLogin(event, context, config, host, readPasswordAccount) {
   if (!checkOrigin(event, host)) return json(403, { error: 'ORIGIN_MISMATCH' });
   const input = popupPayload(event, PASSWORD_BODY_LIMIT);
-  const usesPin = input && Object.hasOwn(input, 'pin');
-  if (typeof input?.login !== 'string' || !/^[A-Za-z0-9_]{1,32}$/.test(input.login)
-      || (usesPin
-        ? Object.hasOwn(input, 'password') || typeof input.pin !== 'string'
-          || input.pin.length !== 4 || !/^[0-9]{4}$/.test(input.pin)
-        : typeof input.password !== 'string' || input.password.length < 8 || input.password.length > 128)) {
-    return json(400, { error: 'INVALID_REQUEST' });
-  }
-
-  const login = input.login.toLowerCase();
-  const invalid = () => json(401, { error: 'INVALID_CREDENTIALS' });
-  const unavailable = () => json(503, { error: 'ACCOUNT_IDENTITY_UNAVAILABLE' });
   try {
-    const rows = await readPasswordAccount(login);
-    if (!Array.isArray(rows) || rows.length > 1) return unavailable();
-    const row = rows[0];
-    if (!row || row.identity_state !== 'active' || row.external_telegram_id != null || !row.pass_hash) return invalid();
-    if (row.login !== login || typeof row.pass_hash !== 'string' || typeof row.snapshot !== 'string') return unavailable();
-    const snapshot = JSON.parse(row.snapshot);
-    const account = { userId: row.user_id, login, role: snapshot?.roles?.[0] };
-    if (snapshot?.user !== null || !Array.isArray(snapshot.roles) || snapshot.roles.length !== 1
-        || !validPasswordAccount(account)) return unavailable();
-
-    const storedPin = row.pass_hash.startsWith(PIN_HASH_PREFIX);
-    if (storedPin !== Boolean(usesPin)) return invalid();
-    const parts = PASSWORD_VERIFIER.exec(storedPin ? row.pass_hash.slice(PIN_HASH_PREFIX.length) : row.pass_hash);
-    if (!parts) return unavailable();
-    let secret = input.password;
-    if (storedPin) {
-      const key = process.env.MEZFIT_BROWSER_PIN_KEY || '';
-      if (!/^[A-Za-z0-9_-]{43}$/.test(key)) return unavailable();
-      const now = epoch();
-      if (!await reservePinAttempt(context, process.env.MEZFIT_BROWSER_CHALLENGE_BUCKET, account.userId, now)) {
-        const response = json(429, { error: 'PIN_ATTEMPTS_LIMITED' });
-        response.headers['Retry-After'] = String(PIN_ATTEMPT_WINDOW - now % PIN_ATTEMPT_WINDOW);
-        return response;
-      }
-      secret = createHmac('sha256', key).update('mezfit-pin-v1:' + input.pin).digest();
+    if (input?.action === 'change-pin') {
+      return await changeBrowserPin(input, event, context, config, host, readPasswordAccount);
     }
-    const { argon2id } = await import('@noble/hashes/argon2.js');
-    const salt = Buffer.from(parts[1], 'base64');
-    const digest = Buffer.from(parts[2], 'base64');
-    const actual = argon2id(secret, salt, { m: 19456, t: 2, p: 1, dkLen: 32 });
-    if (!timingSafeEqual(actual, digest)) return invalid();
-    return json(200, passwordSessionView(account), [passwordSessionCookie(host, account, config.key, epoch())]);
+    const usesPin = Boolean(input && Object.hasOwn(input, 'pin'));
+    if (typeof input?.login !== 'string' || !/^[A-Za-z0-9_]{1,32}$/.test(input.login)
+        || (usesPin ? Object.hasOwn(input, 'password') || !isPin(input.pin) : !isPassword(input.password))) {
+      return json(400, { error: 'INVALID_REQUEST' });
+    }
+
+    const login = input.login.toLowerCase();
+    const rows = await readPasswordAccount(login);
+    if (!Array.isArray(rows) || rows.length > 1) return passwordUnavailable();
+    const row = rows[0];
+    const account = passwordAccountFromRow(row, login);
+    if (!account) return invalidPassword();
+
+    const verifier = row.browser_pin_hash ?? row.pass_hash;
+    const storedPin = verifier.startsWith(PIN_HASH_PREFIX);
+    if (storedPin !== usesPin) return invalidPassword();
+    if (usesPin || account.linkedTelegramAccount) {
+      const limited = await limitPasswordCheck(context, account.userId);
+      if (limited) return limited;
+    }
+    const secret = usesPin ? keyedPin(input.pin, pinKey()) : input.password;
+    if (!await validatePasswordVerifier(storedPin ? verifier.slice(PIN_HASH_PREFIX.length) : verifier, secret)) {
+      return invalidPassword();
+    }
+    const sessionAccount = storedPin ? { ...account, pinConfigured: true } : account;
+    return json(200, passwordSessionView(sessionAccount), [
+      passwordSessionCookie(host, sessionAccount, config.key, epoch()),
+    ]);
   } catch {
-    return unavailable();
+    return passwordUnavailable();
   }
 }
 
