@@ -22,6 +22,7 @@ vi.mock('mediabunny', () => ({
     dispose() {}
   },
   BlobSource: class {},
+  CanvasSink: vi.fn(),
   MP4: {}, QTFF: {}, WEBM: {},
 }));
 
