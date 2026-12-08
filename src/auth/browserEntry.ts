@@ -17,11 +17,9 @@ export function openBrowserEntry(entry: HTMLElement, invitation?: InvitationLogi
   const sessionError = entry.querySelector<HTMLElement>('#browser-entry-session-error')!;
   const form = entry.querySelector<HTMLFormElement>('form')!;
   const login = entry.querySelector<HTMLInputElement>('#browser-entry-login')!;
-  const password = entry.querySelector<HTMLInputElement>('#browser-entry-password')!;
   const pin = entry.querySelector<HTMLInputElement>('#browser-entry-pin')!;
   const pinLabel = entry.querySelector<HTMLElement>('#browser-entry-pin-label')!;
   const confirmation = entry.querySelector<HTMLInputElement>('#browser-entry-confirmation')!;
-  const legacyToggle = entry.querySelector<HTMLButtonElement>('#browser-entry-legacy-toggle')!;
   const roles = entry.querySelector<HTMLFieldSetElement>('#browser-entry-roles')!;
   const submit = entry.querySelector<HTMLButtonElement>('#browser-entry-submit')!;
   const toggle = entry.querySelector<HTMLButtonElement>('#browser-entry-toggle')!;
@@ -30,7 +28,6 @@ export function openBrowserEntry(entry: HTMLElement, invitation?: InvitationLogi
   const formError = entry.querySelector<HTMLElement>('#browser-entry-form-error')!;
   const origin = entry.querySelector<HTMLImageElement>('.liquid-entry__origin')!;
   let mode: 'login' | 'register' = 'login';
-  let legacyPassword = false;
   let active: AbortController | undefined;
   let registeredLogin: string | null = null;
 
@@ -40,26 +37,19 @@ export function openBrowserEntry(entry: HTMLElement, invitation?: InvitationLogi
   }
 
   function clearSecrets() {
-    password.value = '';
     updatePin(pin, '');
     updatePin(confirmation, '');
   }
 
   function updateControls(busy: boolean) {
-    password.closest('label')!.hidden = !legacyPassword;
-    pin.closest('label')!.hidden = legacyPassword;
     confirmation.closest('label')!.hidden = mode !== 'register';
-    password.disabled = busy || !legacyPassword;
-    pin.disabled = busy || legacyPassword;
+    pin.disabled = busy;
     confirmation.disabled = busy || mode !== 'register';
-    legacyToggle.hidden = mode === 'register';
-    legacyToggle.textContent = legacyPassword ? 'Войти с PIN-кодом' : 'Войти с паролем';
-    for (const control of [login, roles, submit, toggle, legacyToggle]) control.disabled = busy;
+    for (const control of [login, roles, submit, toggle]) control.disabled = busy;
   }
 
   function setMode(next: typeof mode) {
     mode = next;
-    legacyPassword = false;
     const registering = next === 'register';
     title.textContent = registering ? 'Регистрация' : 'Вход в Mezfit';
     pinLabel.textContent = registering ? 'Придумайте PIN-код' : 'PIN-код';
@@ -150,15 +140,11 @@ export function openBrowserEntry(entry: HTMLElement, invitation?: InvitationLogi
       event.preventDefault();
       if (active) return;
       const role = invitation ? 'client' : new FormData(form).get('role');
-      const credentials = legacyPassword
-        ? { login: login.value, password: password.value }
-        : { login: login.value, pin: pin.value };
+      const credentials = { login: login.value, pin: pin.value };
       let validationError = '';
       if (!/^[A-Za-z0-9_]{1,32}$/.test(credentials.login)) {
         validationError = 'Логин — до 32 латинских букв, цифр или знаков _.';
-      } else if (legacyPassword && (password.value.length < 8 || password.value.length > 128)) {
-        validationError = 'Пароль — от 8 до 128 символов.';
-      } else if (!legacyPassword && !isBrowserPin(pin.value)) {
+      } else if (!isBrowserPin(pin.value)) {
         validationError = BROWSER_PIN_ERROR;
       } else if (mode === 'register' && pin.value !== confirmation.value) {
         validationError = BROWSER_PIN_MISMATCH;
@@ -202,8 +188,8 @@ export function openBrowserEntry(entry: HTMLElement, invitation?: InvitationLogi
         if (listeners.signal.aborted) return;
         formError.textContent = status === 409 && mode === 'register' ? 'Этот логин уже занят.'
           : status === 409 ? 'Аккаунт изменился. Вернитесь к приглашению.'
-          : status === 400 ? (legacyPassword ? 'Проверьте логин и пароль.' : 'Проверьте логин и PIN-код.')
-          : status === 401 ? (legacyPassword ? 'Неверный логин или пароль.' : 'Неверный логин или PIN-код.')
+          : status === 400 ? 'Проверьте логин и PIN-код.'
+          : status === 401 ? 'Неверный логин или PIN-код.'
           : status === 429 ? 'Слишком много попыток. Попробуйте позже.'
           : mode === 'register' ? 'Регистрация временно недоступна.' : 'Вход временно недоступен.';
         formError.hidden = false;
@@ -221,13 +207,6 @@ export function openBrowserEntry(entry: HTMLElement, invitation?: InvitationLogi
     for (const input of [pin, confirmation]) {
       input.addEventListener('input', () => updatePin(input, input.value), options);
     }
-    legacyToggle.addEventListener('click', () => {
-      legacyPassword = !legacyPassword;
-      clearSecrets();
-      updateControls(false);
-      formError.hidden = true;
-      created.hidden = true;
-    }, options);
     retry.addEventListener('click', () => { void checkSession(); }, options);
     toggle.addEventListener('click', () => { setMode(mode === 'login' ? 'register' : 'login'); }, options);
     form.addEventListener('submit', event => { void submitCredentials(event); }, options);
