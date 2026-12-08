@@ -354,6 +354,20 @@ describe('COMM-08 shared inbox surfaces', () => {
     expect(screen.getByRole('button', { name: 'К тренировке: Контекст workout-a' })).toBeTruthy();
   });
 
+  it('does not carry a Coach-only client filter into Client training discussions', () => {
+    state.rows = [row('first'), row('other', 'other-pair')];
+    const navigation = vi.fn();
+    const view = render(<DiscussionsPage role="coach" onNavigationContextChange={navigation} />);
+    selectClients('Анна');
+    expect(screen.getByRole('button', { name: 'Обсуждения клиента: Анна' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Обсуждения клиента: Ольга' })).toBeNull();
+    view.rerender(<DiscussionsPage role="client" onNavigationContextChange={navigation} />);
+    expect(screen.getByRole('button', { name: 'Обсуждения тренера: Анна' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Обсуждения тренера: Ольга' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Поиск клиента' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Сбросить' })).toBeNull();
+  });
+
   it('keeps Client personal training discussions separate from the coach relationship', async () => {
     const workout = { kind: 'session', id: 'personal-session' } as const;
     const personal = anchoredRow('personal-workout', { kind: 'workout', workout }, 'tg:11');
