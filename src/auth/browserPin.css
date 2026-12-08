@@ -31,22 +31,22 @@
   background: currentColor;
 }
 
-.browser-pin__control[data-length='1'] span:nth-child(-n+1)::before,
-.browser-pin__control[data-length='2'] span:nth-child(-n+2)::before,
-.browser-pin__control[data-length='3'] span:nth-child(-n+3)::before,
-.browser-pin__control[data-length='4'] span::before {
+.browser-pin__control[data-length='1'] .browser-pin__cells > span:nth-child(-n+1)::before,
+.browser-pin__control[data-length='2'] .browser-pin__cells > span:nth-child(-n+2)::before,
+.browser-pin__control[data-length='3'] .browser-pin__cells > span:nth-child(-n+3)::before,
+.browser-pin__control[data-length='4'] .browser-pin__cells > span::before {
   content: '';
 }
 
-.browser-pin__control:focus-within span {
+.browser-pin__control:focus-within .browser-pin__cells > span {
   outline: 1px solid transparent;
 }
 
-.browser-pin__control[data-length='0']:focus-within span:nth-child(1),
-.browser-pin__control[data-length='1']:focus-within span:nth-child(2),
-.browser-pin__control[data-length='2']:focus-within span:nth-child(3),
-.browser-pin__control[data-length='3']:focus-within span:nth-child(4),
-.browser-pin__control[data-length='4']:focus-within span:nth-child(4) {
+.browser-pin__control[data-length='0']:focus-within .browser-pin__cells > span:nth-child(1),
+.browser-pin__control[data-length='1']:focus-within .browser-pin__cells > span:nth-child(2),
+.browser-pin__control[data-length='2']:focus-within .browser-pin__cells > span:nth-child(3),
+.browser-pin__control[data-length='3']:focus-within .browser-pin__cells > span:nth-child(4),
+.browser-pin__control[data-length='4']:focus-within .browser-pin__cells > span:nth-child(4) {
   outline-color: currentColor;
   outline-offset: -2px;
 }
