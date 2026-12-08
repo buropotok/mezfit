@@ -530,7 +530,7 @@ export function DiscussionsPage({ role, relationshipId, notificationMessageId, o
   const rows = inbox.rows.filter(row => {
     if (activeTab !== 'all' && (organization.loading || organizationError || classifications?.get(row.thread.id) !== activeTab)) return false;
     if (relationshipId && row.thread.coachClientId !== relationshipId) return false;
-    if (!relationshipId && clientUserIds.length && !cloud?.clients.some(contact =>
+    if (role === 'coach' && !relationshipId && clientUserIds.length && !cloud?.clients.some(contact =>
       contact.relationshipId === row.thread.coachClientId && clientUserIds.includes(contact.userId))) return false;
     if (!from && !to) return true;
     if (!row.latest) return false;
@@ -579,7 +579,7 @@ export function DiscussionsPage({ role, relationshipId, notificationMessageId, o
   };
   const emptyLabel = activeTab === 'coach' ? 'Здесь чаты, которые тренер вынес в отдельную категорию.'
     : activeTab === 'client' ? 'Здесь чаты, которые клиенты вынесли в отдельную категорию.'
-      : from || to || clientUserIds.length ? 'За выбранный период обсуждений нет' : 'Обсуждений пока нет';
+      : from || to || (role === 'coach' && clientUserIds.length) ? 'За выбранный период обсуждений нет' : 'Обсуждений пока нет';
   const notificationChat = current?.kind === 'notification' && !closedNotificationChat && repository
     ? createPortal(<div className="navigation-overlay-root k-ios dark safe-areas">
       <DiscussionSheet opened repository={repository} threadId={current.row.thread.id} anchor={current.row.thread.anchor}
@@ -620,7 +620,7 @@ export function DiscussionsPage({ role, relationshipId, notificationMessageId, o
       <div className="discussion-inbox__filters">
         <Button rounded tonal inline onClick={() => { cancelPendingOpen(); setPicker({ side: 'from', parent }); }}><Text variant="footnote">{from ? `С ${discussionDateLabel(from)}` : 'С даты'}</Text></Button>
         <Button rounded tonal inline onClick={() => { cancelPendingOpen(); setPicker({ side: 'to', parent }); }}><Text variant="footnote">{to ? `По ${discussionDateLabel(to)}` : 'По дату'}</Text></Button>
-        {from || to || clientUserIds.length ? <Button rounded clear inline onClick={() => { cancelPendingOpen(); setFrom(null); setTo(null); setClientUserIds([]); setLimit(50); }}><Text variant="footnote">Сбросить</Text></Button> : null}
+        {from || to || (role === 'coach' && clientUserIds.length) ? <Button rounded clear inline onClick={() => { cancelPendingOpen(); setFrom(null); setTo(null); setClientUserIds([]); setLimit(50); }}><Text variant="footnote">Сбросить</Text></Button> : null}
       </div>
     </div>
     {from && to && from > to ? <Text variant="footnote" role="alert">Дата начала позже даты окончания</Text> : null}
