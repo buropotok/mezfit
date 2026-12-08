@@ -163,6 +163,7 @@ describe('COMM-08 shared inbox surfaces', () => {
     const navigation = vi.fn();
     render(<DiscussionsPage role="client" onNavigationContextChange={navigation} />);
     expect(screen.getByRole('status').textContent).toBe('Локально');
+    fireEvent.click(screen.getByRole('button', { name: 'Обсуждения тренера: Анна' }));
     fireEvent.click(screen.getByRole('button', { name: 'Обсуждение: Анна, Контекст first' }));
     await screen.findByRole('dialog', { name: 'first' });
     expect(state.ensure).toHaveBeenCalledTimes(1);
@@ -170,7 +171,7 @@ describe('COMM-08 shared inbox surfaces', () => {
     expect(context.onBack).toBeTypeOf('function');
     act(() => context.onBack?.());
     expect(screen.queryByRole('dialog')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'К программе: Контекст first' }));
+    openGroupEntity('Контекст first', 'К программе');
     expect(screen.getByText('Сущность first')).toBeTruthy();
     fireEvent.click(screen.getByText('Назад в список'));
     expect(screen.getByRole('button', { name: 'Обсуждение: Анна, Контекст first' })).toBeTruthy();
@@ -281,7 +282,7 @@ describe('COMM-08 shared inbox surfaces', () => {
     expect(state.ensure).toHaveBeenCalledWith(first.thread.anchor, first.thread.derivedTitleSnapshot);
   });
 
-  it('renders connected typed leaves and flies from the correct client header, not a chat row', async () => {
+  it.each(['coach', 'client'] as const)('renders connected typed leaves and flies from the correct peer header in %s, not a chat row', async role => {
     const workout = { kind: 'occurrence', id: 'workout-a' } as const;
     const exercise = { kind: 'occurrence', id: 'exercise-a' } as const;
     const first = anchoredRow('workout-a', { kind: 'workout', workout });
@@ -291,15 +292,20 @@ describe('COMM-08 shared inbox surfaces', () => {
     state.ensure.mockResolvedValue(set.thread);
     const begin = vi.fn(), cancel = vi.fn();
     render(<DiscussionAvatarFlightContext.Provider value={{ begin, cancel }}>
-      <DiscussionsPage role="coach" onNavigationContextChange={vi.fn()} />
+      <DiscussionsPage role={role} onNavigationContextChange={vi.fn()} />
     </DiscussionAvatarFlightContext.Provider>);
-    const header = screen.getByRole('button', { name: 'Обсуждения клиента: Анна' });
+    const prefix = role === 'coach' ? 'Обсуждения клиента: ' : 'Обсуждения тренера: ';
+    const header = screen.getByRole('button', { name: prefix + 'Анна' });
+    expect(screen.getByRole('button', { name: prefix + 'Ольга' })).toBeTruthy();
+    if (role === 'client') expect(screen.queryByRole('button', { name: 'Поиск клиента' })).toBeNull();
     const source = header.querySelector('.discussion-inbox__avatar-source');
     if (!source) throw Error('Missing header avatar source');
     const rect = { x: 18, y: 120, left: 18, top: 120, width: 40, height: 40, right: 58, bottom: 160, toJSON: () => ({}) };
     vi.spyOn(source, 'getBoundingClientRect').mockReturnValue(rect);
     fireEvent.click(header);
+    expect(screen.getAllByRole('button', { name: /^Тренировка:/ })).toHaveLength(1);
     fireEvent.click(screen.getByRole('button', { name: /^Тренировка: Грудь,/ }));
+    expect(screen.queryByRole('button', { name: 'Обсуждение: Ольга, Контекст other-workout' })).toBeNull();
     const rows = [first, child, set].map(row => screen.getByRole('button', { name: 'Обсуждение: Анна, ' + row.thread.derivedTitleSnapshot }));
     const branch = rows[0].closest('.discussion-inbox__workout-branch');
     expect(branch).toBeTruthy();
@@ -318,7 +324,7 @@ describe('COMM-08 shared inbox surfaces', () => {
     });
   });
 
-  it('omits the client level in a scoped Coach workspace and leaves Client and All chats flat', () => {
+  it('omits the client level in a scoped Coach workspace and leaves All chats flat in both roles', () => {
     const workout = { kind: 'occurrence', id: 'workout-a' } as const;
     const first = anchoredRow('workout-a', { kind: 'workout', workout });
     state.rows = [first, anchoredRow('other-workout', { kind: 'workout', workout }, 'other-pair')];
@@ -334,6 +340,15 @@ describe('COMM-08 shared inbox surfaces', () => {
     expect(screen.getByRole('button', { name: 'К тренировке: Контекст workout-a' })).toBeTruthy();
     view.unmount();
     render(<DiscussionsPage role="client" onNavigationContextChange={vi.fn()} />);
+    expect(screen.queryByRole('button', { name: /^Обсуждения клиента:/ })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Обсуждения тренера: Анна' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Обсуждения тренера: Ольга' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /^Тренировка:/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Обсуждения тренера: Анна' }));
+    fireEvent.click(screen.getByRole('button', { name: /^Тренировка:/ }));
+    expect(screen.getByRole('button', { name: 'Действия обсуждения: Контекст workout-a' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'К тренировке: Контекст workout-a' })).toBeNull();
+    fireEvent.click(screen.getByRole('tab', { name: 'Все чаты' }));
     expect(screen.queryByRole('button', { name: /^Тренировка:/ })).toBeNull();
     expect(screen.getByRole('button', { name: 'К тренировке: Контекст workout-a' })).toBeTruthy();
   });
@@ -353,11 +368,15 @@ describe('COMM-08 shared inbox surfaces', () => {
     let resolve: ((value: typeof thread) => void) | undefined;
     state.ensure.mockImplementation(() => new Promise<typeof thread>(done => { resolve = done; }));
     render(<DiscussionsPage role="client" onNavigationContextChange={vi.fn()} />);
-    expect(screen.getAllByRole('listitem')).toHaveLength(50);
+    expect(screen.getAllByRole('listitem')).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Обсуждения тренера: Анна' }));
+    expect(screen.getAllByRole('listitem')).toHaveLength(51); // header + first 50
+    expect(screen.queryByRole('button', { name: 'Обсуждение: Анна, Контекст row-50' })).toBeNull();
     fireEvent.click(screen.getByText('Показать ещё'));
-    expect(screen.getAllByRole('listitem')).toHaveLength(51);
+    expect(screen.getAllByRole('listitem')).toHaveLength(52); // header + 51
+    expect(screen.getByRole('button', { name: 'Обсуждение: Анна, Контекст row-50' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Обсуждение: Анна, Контекст row-0' }));
-    fireEvent.click(screen.getByRole('button', { name: 'К программе: Контекст row-1' }));
+    openGroupEntity('Контекст row-1', 'К программе');
     resolve?.(state.rows[0].thread);
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(screen.getByText('Сущность row-1')).toBeTruthy();
