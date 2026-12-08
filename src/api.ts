@@ -519,6 +519,20 @@ export async function loginBrowserAccount(
   return identity;
 }
 
+export async function changeBrowserPasswordToPin(currentPassword: string, newPin: string, signal: AbortSignal): Promise<void> {
+  const response = await fetch('/auth/password/login', {
+    method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'change-pin', currentPassword, newPin }),
+  });
+  const result: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new ApiError(response.status, 'Не удалось сохранить PIN-код',
+      isRecord(result) && typeof result.error === 'string' ? result.error : undefined);
+  }
+  if (!isRecord(result) || result.changed !== true) throw new ApiError(502, 'Сервер не подтвердил смену пароля');
+}
+
 type BrowserInvitationRequest =
   | { action: 'create'; coachName: string }
   | { action: 'preview' | 'revoke'; token: string }
