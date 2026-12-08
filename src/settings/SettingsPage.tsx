@@ -44,6 +44,7 @@ import { requestLocalDataReset } from '../data/local/resetLocalData';
 import { estimateLocalDataBytes } from '../data/local/resetLocalDataSizes';
 import { useCloudConnections } from '../data/cloud/CloudConnectionsProvider';
 import { SyncHistoryPanel } from '../diagnostics/SyncHistoryPanel';
+import { ChangeBrowserPin } from './ChangeBrowserPin';
 import { BrowserDexieDiagnostic } from '../diagnostics/BrowserDexieDiagnostic';
 import { cloudSyncErrorCode } from '../diagnostics/cloudSyncErrorCode';
 import { syncStatusLabel } from '../data/cloud/sync-status';
@@ -191,6 +192,7 @@ interface SettingsPageProps {
   onNavigationContextChange: (context: NavigationContext | null) => void;
   initialScreenDiagnosticsOpen?: boolean;
   onScreenDiagnosticsDeepLinkConsumed?: () => void;
+  browserPinConfigured?: boolean;
   browserLogout?: { state: 'idle' | 'pending' | 'error'; onClick: () => void };
   previewWidth?: 320 | null;
   onPreviewWidthChange?: (width: 320 | null) => void;
@@ -298,6 +300,7 @@ export function SettingsPage({
   onScreenDiagnosticsDeepLinkConsumed,
   previewWidth = null,
   onPreviewWidthChange,
+  browserPinConfigured,
   browserLogout,
 }: SettingsPageProps) {
   const cloud = useCloudConnections();
@@ -433,6 +436,7 @@ export function SettingsPage({
 
         {browserLogout ? (
           <GlassSurface component="section" wrapContent={false} preset="modalTuned" optics={false} blur={effectiveGlassBlur} shape={{ radius: 16 }} className="settings-page__section">
+            {!browserPinConfigured && <ChangeBrowserPin />}
             <Button variant="secondary" disabled={browserLogout.state === 'pending'} onClick={browserLogout.onClick}>
               {browserLogout.state === 'pending' ? 'Выходим…' : 'Выйти из аккаунта'}
             </Button>

@@ -71,11 +71,31 @@ test('password-only runtime retires every Telegram browser entry and rejects old
     assert.equal(logout.statusCode, 200);
     assert.ok(logout.multiValueHeaders['Set-Cookie'].every(value => value.includes('Max-Age=0')));
   }
+  const linked = cookie({
+    version: 3, userId: '123', login: 'example', role: 'client',
+    linkedTelegramAccount: true, roles: ['client', 'coach'], pinConfigured: true,
+  });
+  const linkedSession = await handler(request('/auth/session', 'GET', linked), {});
+  assert.equal(linkedSession.statusCode, 200);
+  assert.deepEqual(JSON.parse(linkedSession.body), {
+    authenticated: true, userId: '123', login: 'example', name: 'example', role: 'client',
+    telegramUserId: null, linkedTelegramAccount: true, roles: ['client', 'coach'], pinConfigured: true,
+  });
+  const unbound = cookie({ version: 3, userId: '123', login: 'example', role: 'client' });
+  assert.equal((await handler(request('/auth/session', 'GET', unbound), {})).statusCode, 401);
+
   const neverReadTelegram = () => assert.fail('Telegram identity must not be resolved');
   const readPassword = t.mock.fn(async login => {
     assert.equal(login, 'example');
     return [];
   });
+  const change = JSON.stringify({ action: 'change-pin', currentPassword: 'fixture-password', newPin: '0123' });
+  const unauthorizedChange = await handleBrowserRequest(request('/auth/password/login', 'POST', '', change),
+    {}, neverReadTelegram, readPassword);
+  assert.equal(unauthorizedChange.statusCode, 401);
+  assert.equal(JSON.parse(unauthorizedChange.body).error, 'SESSION_REQUIRED');
+  assert.equal(readPassword.mock.callCount(), 0);
+
   const missing = await handleBrowserRequest(request('/auth/password/login', 'POST', '',
     JSON.stringify({ login: 'EXAMPLE', password: 'fixture-password' })), {}, neverReadTelegram, readPassword);
   assert.equal(missing.statusCode, 401);

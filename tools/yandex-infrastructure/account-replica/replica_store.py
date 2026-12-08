@@ -23,7 +23,8 @@ VALUES ($telegram_id, $revision, $snapshot);
 YANDEX_PASSWORD_REVISION = 0  # Signed D1 snapshots always have a strictly positive revision.
 
 IDENTITY_COLUMNS = {
-    "external_telegram_id": "Utf8", "login": "Utf8", "pass_hash": "Utf8", "identity_state": "Utf8",
+    "external_telegram_id": "Utf8", "login": "Utf8", "pass_hash": "Utf8",
+    "identity_state": "Utf8", "browser_pin_hash": "Utf8",
 }
 
 SELECT_CURRENT = """
@@ -44,6 +45,11 @@ UPSERT INTO account_replica
   (telegram_id, revision, snapshot, external_telegram_id, login, pass_hash, identity_state)
 VALUES
   ($telegram_id, $revision, $snapshot, $external_telegram_id, $login, $pass_hash, $identity_state);
+"""
+
+CLEAR_BROWSER_PIN = """
+DECLARE $telegram_id AS Utf8;
+UPDATE account_replica SET browser_pin_hash = NULL WHERE telegram_id = $telegram_id;
 """
 
 FIND_CONFLICT = """
@@ -210,6 +216,10 @@ def save(store, telegram_id, revision, snapshot, identity=None):
                     }, settings=settings)[0].rows
                     if owners:
                         return finish("identity_conflict", revision)
+                if rows and (rows[0].pass_hash != verifier or rows[0].login != login or state == "deleted"):
+                    clear_pin = prepare(CLEAR_BROWSER_PIN, "PREPARE_CLEAR_BROWSER_PIN")
+                    stage = "CLEAR_BROWSER_PIN"
+                    tx.execute(clear_pin, {"$telegram_id": telegram_id}, settings=settings)
 
             stage = "WRITE_COMMIT"
             tx.execute(upsert, params, commit_tx=True, settings=settings)
@@ -259,5 +269,50 @@ def register_password_account(store, login, verifier, snapshot):
 
     return pool.retry_operation_sync(
         transaction, retry_settings=ydb.RetrySettings(max_retries=2, idempotent=False,
+                                                      max_session_acquire_timeout=2),
+    )
+
+
+def replace_browser_password(store, user_id, login, expected_hash, pin_hash):
+    """Update the browser credential only if the verified password still applies."""
+    import ydb
+
+    query = """
+    DECLARE $id AS Utf8;
+    DECLARE $login AS Utf8;
+    DECLARE $expected_hash AS Utf8;
+    DECLARE $pin_hash AS Utf8;
+    UPDATE account_replica SET browser_pin_hash = $pin_hash
+    WHERE telegram_id = $id AND login = $login AND identity_state = "active"u
+      AND pass_hash = $expected_hash AND browser_pin_hash IS NULL;
+    """
+    lookup = """
+    DECLARE $id AS Utf8;
+    SELECT login, pass_hash, identity_state, browser_pin_hash
+    FROM account_replica WHERE telegram_id = $id;
+    """
+    pool, _, _ = store
+    settings = ydb.BaseRequestSettings().with_timeout(3).with_operation_timeout(2)
+
+    def transaction(session):
+        read_account = session.prepare(lookup, settings=settings)
+        write_pin = session.prepare(query, settings=settings)
+        with session.transaction(ydb.SerializableReadWrite()) as tx:
+            rows = tx.execute(read_account, {"$id": user_id}, settings=settings)[0].rows
+            row = rows[0] if rows else None
+            if (not row or row.login != login or row.identity_state != "active"
+                    or row.pass_hash != expected_hash):
+                tx.commit(settings=settings)
+                return False
+            if row.browser_pin_hash is not None:
+                tx.commit(settings=settings)
+                return row.browser_pin_hash == pin_hash
+            tx.execute(write_pin, {
+                "$id": user_id, "$login": login, "$expected_hash": expected_hash, "$pin_hash": pin_hash,
+            }, commit_tx=True, settings=settings)
+            return True
+
+    return pool.retry_operation_sync(
+        transaction, retry_settings=ydb.RetrySettings(max_retries=2, idempotent=True,
                                                       max_session_acquire_timeout=2),
     )
