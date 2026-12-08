@@ -7,9 +7,11 @@ import hmac
 import json
 import os
 import re
+from time import time
 from uuid import uuid4
 
-from replica_store import ReplicaWriteError, connect, register_password_account, save, verify_schema
+from replica_store import (ReplicaWriteError, connect, register_password_account,
+                           replace_browser_password, save, verify_schema)
 
 PASSWORD_REGISTER_PATH = "/auth/password/register"
 PIN_KEY_ENV = "MEZFIT_BROWSER_PIN_KEY"
@@ -264,9 +266,50 @@ def password_registration(event):
     return reply(201, {"userId": account_id})
 
 
+def change_browser_pin(event, signature):
+    key = os.environ.get(PIN_KEY_ENV, "")
+    if os.environ.get("MEZFIT_PASSWORD_AUTH_ENABLED") != "true" or not SECRET_PATTERN.fullmatch(key):
+        return error(503, "PIN_CHANGE_UNAVAILABLE")
+    body = event.get("body")
+    if event.get("httpMethod") != "POST" or not isinstance(body, str) or len(body) > 2048:
+        return error(400, "INVALID_PIN_CHANGE")
+    try:
+        raw = base64.b64decode(body, validate=True) if event.get("isBase64Encoded") is True else body.encode("utf-8")
+    except (ValueError, UnicodeError):
+        return error(400, "INVALID_PIN_CHANGE")
+    expected = hmac.digest(key.encode("ascii"), b"mezfit-pin-change-v1:" + raw, "sha256").hex()
+    if not isinstance(signature, str) or not re.fullmatch(r"[a-f0-9]{64}", signature) or not hmac.compare_digest(signature, expected):
+        return error(401, "UNAUTHORIZED")
+    try:
+        data = json.loads(raw, object_pairs_hook=unique_fields)
+    except (ValueError, RecursionError):
+        return error(400, "INVALID_PIN_CHANGE")
+    if not isinstance(data, dict) or data.keys() != {"userId", "login", "expectedHash", "pinHash", "iat"}:
+        return error(400, "INVALID_PIN_CHANGE")
+    user_id, login, old, new, iat = (data[key] for key in ("userId", "login", "expectedHash", "pinHash", "iat"))
+    if (not canonical_id(user_id, MAX_SAFE_INTEGER)
+            or not isinstance(login, str) or not LOGIN_PATTERN.fullmatch(login)
+            or not isinstance(old, str) or not VERIFIER_PATTERN.fullmatch(old)
+            or not isinstance(new, str) or not new.startswith(PIN_HASH_PREFIX)
+            or not VERIFIER_PATTERN.fullmatch(new[len(PIN_HASH_PREFIX):])
+            or type(iat) is not int or not -5 <= int(time()) - iat <= 30):
+        return error(400, "INVALID_PIN_CHANGE")
+    try:
+        changed = replace_browser_password(runtime_store(), user_id, login, old, new)
+    except Exception as exc:
+        print(json.dumps({"event": "PIN_CHANGE_FAILURE", "detail": ydb_error_kind(exc)}))
+        return error(503, "PIN_CHANGE_UNAVAILABLE")
+    return reply(200, {"changed": True}) if changed else error(409, "PASSWORD_CHANGED")
+
+
 def handler(event, context):
     if event.get("path") == PASSWORD_REGISTER_PATH:
         return password_registration(event)
+    headers = event.get("headers")
+    if event.get("path") == "/api/internal/account-replication" and isinstance(headers, dict):
+        signatures = [value for name, value in headers.items() if name.lower() == "x-mezfit-pin-change"]
+        if signatures:
+            return change_browser_pin(event, signatures[0] if len(signatures) == 1 else None)
     correlation_id = request_id(event)
     secret = os.environ.get(SECRET_ENV, "")
     if not SECRET_PATTERN.fullmatch(secret):
