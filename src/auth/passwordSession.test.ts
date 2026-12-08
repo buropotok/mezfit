@@ -13,6 +13,14 @@ it('accepts only a verified reserved ID and one supported password role', () => 
   expect(parseBrowserSession({ authenticated: true, ...view, role: 'admin' })).toBeNull();
 });
 
+it('accepts a browser session bound to the existing Telegram account and its roles', () => {
+  const view = { userId: '123', login: 'example', name: 'example', role: 'client', telegramUserId: null };
+  const linked = { authenticated: true, ...view, linkedTelegramAccount: true, roles: ['client', 'coach'], pinConfigured: true };
+  expect(parseBrowserSession(linked)).toEqual({ ...view, roles: ['client', 'coach'], pinConfigured: true });
+  expect(parseBrowserSession({ ...linked, roles: ['coach'] })).toBeNull();
+  expect(parseBrowserSession({ ...linked, roles: ['client', 'admin'] })).toBeNull();
+});
+
 it('opens a distinct account namespace while preserving the established Telegram database names', () => {
   for (const [id, cloud, local] of [
     ['123', 'mezfit-cloud:123', 'mezfit-local:123'],
