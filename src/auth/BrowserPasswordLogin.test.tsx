@@ -27,13 +27,13 @@ it('opens the credential form directly without preparing any provider choice', a
   render(<BrowserPasswordLogin onPasswordSession={onPasswordSession} />);
   expect(await screen.findByLabelText('Логин')).toBeTruthy();
   expect(screen.queryByRole('button', { name: /Telegram/ })).toBeNull();
-  expect(screen.queryByRole('button', { name: 'Войти по логину и паролю' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Войти с паролем' })).toBeNull();
+  expect(screen.queryByLabelText('Пароль')).toBeNull();
   fireEvent.change(screen.getByLabelText('Логин'), { target: { value: 'example' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Войти с паролем' }));
-  fireEvent.change(screen.getByLabelText('Пароль'), { target: { value: 'fixture-password' } });
+  fireEvent.change(screen.getByLabelText('PIN-код'), { target: { value: '0123' } });
   await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Войти' })));
   expect(loginBrowserAccount).toHaveBeenCalledWith(
-    { login: 'example', password: 'fixture-password' }, expect.any(AbortSignal),
+    { login: 'example', pin: '0123' }, expect.any(AbortSignal),
   );
   expect(onPasswordSession).toHaveBeenCalledExactlyOnceWith(identity);
 });
