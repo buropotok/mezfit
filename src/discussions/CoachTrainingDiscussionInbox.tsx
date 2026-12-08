@@ -9,6 +9,7 @@ import type { ClientDiscussionGroup, WorkoutDiscussionGroup } from './coach-trai
 import { discussionDateLabel, discussionLocalDate } from './feed-presentation';
 
 type Props = {
+  role: 'coach' | 'client';
   groups: readonly ClientDiscussionGroup[];
   relationshipId?: string;
   limit: number;
@@ -82,7 +83,7 @@ function ClientContents({ group, limit, labels, expanded, onToggle, renderRow, o
 
 /** Header owns the single displayed contact avatar and exposes only its own
  * geometry. Every leaf retains its exact conversation transition key. */
-function ClientGroup({ group, expanded, onToggle, labels, clientLimits, onMoreClient, renderRow, onOpen, onAvatarSourceChange, hiddenAvatarKey }: {
+function ClientGroup({ group, role, expanded, onToggle, labels, clientLimits, onMoreClient, renderRow, onOpen, onAvatarSourceChange, hiddenAvatarKey }: {
   group: ClientDiscussionGroup;
 } & Omit<Props, 'groups' | 'relationshipId' | 'limit' | 'workspaceAvatarSrc'>) {
   const avatarRef = useRef<HTMLSpanElement>(null);
@@ -93,7 +94,11 @@ function ClientGroup({ group, expanded, onToggle, labels, clientLimits, onMoreCl
   }, [group.key, onAvatarSourceChange]);
   const key = 'client:' + group.key;
   const open = expanded.has(key);
-  const name = group.contact?.displayName ?? (group.rows[0]?.thread.coachClientId === null ? 'Личные обсуждения' : 'Клиент недоступен');
+  const personal = group.rows[0]?.thread.coachClientId === null;
+  const name = group.contact?.displayName ?? (personal ? 'Личные обсуждения'
+    : role === 'coach' ? 'Клиент недоступен' : 'Тренер недоступен');
+  const groupLabel = role === 'coach' ? `Обсуждения клиента: ${name}`
+    : personal ? name : `Обсуждения тренера: ${name}`;
   const hideAvatar = hiddenAvatarKey !== undefined && group.rows.some(row =>
     discussionAvatarFlightKey(row.thread.realmId, row.thread.anchorKey) === hiddenAvatarKey);
   const openRow = (row: DiscussionInboxRow) => {
@@ -114,7 +119,7 @@ function ClientGroup({ group, expanded, onToggle, labels, clientLimits, onMoreCl
       title={<Text>{name}</Text>}
       subtitle={<Text variant="footnote">Тренировок: {group.workouts.length} · Обсуждений: {group.rows.length}</Text>}
       trailing={<GroupIndicators unread={group.unread} open={open} />}
-      aria-label={`Обсуждения клиента: ${name}`} aria-expanded={open}
+      aria-label={groupLabel} aria-expanded={open}
       onClick={() => onToggle(key)} /></List>
     {open ? <div className="discussion-inbox__nested"><ClientContents group={group} limit={clientLimits.get(group.key) ?? 50}
       onMore={() => onMoreClient(group.key)} labels={labels} expanded={expanded} onToggle={onToggle}
