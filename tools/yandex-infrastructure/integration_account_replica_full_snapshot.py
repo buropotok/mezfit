@@ -15,7 +15,7 @@ import ydb
 from deploy_account_replica import prepare_replica_database
 
 sys.path.insert(0, str(Path(__file__).with_name("account-replica")))
-from replica_store import connect, register_password_account, save, verify_schema
+from replica_store import connect, register_password_account, replace_browser_password, save, verify_schema
 import index as receiver
 
 
@@ -158,6 +158,32 @@ class FullReplicaContracts(unittest.TestCase):
         self.assertEqual(prefix, "pin-v1")
         signed_pin = hmac.digest(key.encode("ascii"), b"mezfit-pin-v1:0123", "sha256")
         self.assertTrue(verify_secret(verifier.encode("ascii"), signed_pin, Type.ID))
+
+
+    def test_password_change_keeps_telegram_identity_and_normal_replica_updates(self):
+        account_id, login = "1234567", "telegram_pin"
+        snapshot = '{"user":{"telegramUserId":"1234567"},"roles":["client"]}'
+        original = (account_id, login, "verified-old-hash", "active")
+        self.assertEqual(save(self.store, account_id, 1, snapshot, original), ("applied", 1))
+        self.assertFalse(replace_browser_password(self.store, account_id, login, "stale", "pin-v1:first"))
+        self.assertTrue(replace_browser_password(self.store, account_id, login, original[2], "pin-v1:first"))
+        self.assertFalse(replace_browser_password(self.store, account_id, login, original[2], "pin-v1:second"))
+        self.assertEqual(save(self.store, account_id, 2, snapshot, original), ("applied", 2))
+
+        def read(session):
+            with session.transaction(ydb.SerializableReadWrite()) as tx:
+                query = """
+                    SELECT telegram_id, browser_pin_hash FROM account_replica
+                    VIEW account_login_idx WHERE login = "telegram_pin"u;
+                """
+                return tx.execute(query, commit_tx=True)[0].rows[0]
+
+        pool, _, _ = self.store
+        row = pool.retry_operation_sync(read)
+        self.assertEqual((row.telegram_id, row.browser_pin_hash), (account_id, "pin-v1:first"))
+        changed = (account_id, login, "replacement-password-hash", "active")
+        self.assertEqual(save(self.store, account_id, 3, snapshot, changed), ("applied", 3))
+        self.assertIsNone(pool.retry_operation_sync(read).browser_pin_hash)
 
 
 if __name__ == "__main__":
