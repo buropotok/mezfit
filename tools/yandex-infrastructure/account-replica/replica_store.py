@@ -283,7 +283,7 @@ def replace_browser_password(store, user_id, login, expected_hash, pin_hash):
     DECLARE $expected_hash AS Utf8;
     DECLARE $pin_hash AS Utf8;
     UPDATE account_replica SET browser_pin_hash = $pin_hash
-    WHERE telegram_id = $id AND login = $login AND identity_state = "active"
+    WHERE telegram_id = $id AND login = $login AND identity_state = "active"u
       AND pass_hash = $expected_hash AND browser_pin_hash IS NULL;
     """
     lookup = """
@@ -295,8 +295,10 @@ def replace_browser_password(store, user_id, login, expected_hash, pin_hash):
     settings = ydb.BaseRequestSettings().with_timeout(3).with_operation_timeout(2)
 
     def transaction(session):
+        read_account = session.prepare(lookup, settings=settings)
+        write_pin = session.prepare(query, settings=settings)
         with session.transaction(ydb.SerializableReadWrite()) as tx:
-            rows = tx.execute(lookup, {"$id": user_id}, settings=settings)[0].rows
+            rows = tx.execute(read_account, {"$id": user_id}, settings=settings)[0].rows
             row = rows[0] if rows else None
             if (not row or row.login != login or row.identity_state != "active"
                     or row.pass_hash != expected_hash):
@@ -305,8 +307,9 @@ def replace_browser_password(store, user_id, login, expected_hash, pin_hash):
             if row.browser_pin_hash is not None:
                 tx.commit(settings=settings)
                 return row.browser_pin_hash == pin_hash
-            tx.execute(query, {"$id": user_id, "$login": login, "$expected_hash": expected_hash,
-                               "$pin_hash": pin_hash}, commit_tx=True, settings=settings)
+            tx.execute(write_pin, {
+                "$id": user_id, "$login": login, "$expected_hash": expected_hash, "$pin_hash": pin_hash,
+            }, commit_tx=True, settings=settings)
             return True
 
     return pool.retry_operation_sync(
