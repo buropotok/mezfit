@@ -181,10 +181,8 @@ describe('discussion category tabs', () => {
     ]);
     expect(within(tablist).queryByRole('button', { name: 'Создать категорию' })).toBeNull();
     expect(screen.getByRole('button', { name: 'Управление категориями' })).toBeTruthy();
-    if (role === 'coach') {
-      expect(threadButton('Программа')).toBeNull();
-      click('Обсуждения клиента: Анна');
-    }
+    expect(threadButton('Программа')).toBeNull();
+    click(role === 'coach' ? 'Обсуждения клиента: Анна' : 'Обсуждения тренера: Анна');
     expect(threadButton('Программа')).toBeTruthy();
     expect(threadButton('Свободный чат')).toBeNull();
     click('Личное', 'tab');
@@ -286,13 +284,13 @@ describe('discussion category tabs', () => {
 });
 
 describe('category actions', () => {
-  it('keeps entity navigation and category assignment independent in the grouped Coach row menu', async () => {
+  it.each(['coach', 'client'] as const)('keeps entity navigation and category assignment independent in the grouped %s row menu', async role => {
     const program = row('Силовая');
     state.rows = [program];
     state.assign.mockResolvedValue(undefined);
-    render(<DiscussionsPage role="coach" onNavigationContextChange={navigation} />);
+    render(<DiscussionsPage role={role} onNavigationContextChange={navigation} />);
     emit([[program, 'training']], [earlier]);
-    click('Обсуждения клиента: Анна');
+    click(role === 'coach' ? 'Обсуждения клиента: Анна' : 'Обсуждения тренера: Анна');
     expect(screen.queryByRole('button', { name: 'К программе: Силовая' })).toBeNull();
     click('Действия обсуждения: Силовая');
     const menu = screen.getByRole('menu', { name: 'Действия обсуждения: Силовая' });
@@ -322,8 +320,9 @@ describe('category actions', () => {
     expect(categoryMenu.getAttribute('data-optics')).toBe('true');
     expect(categoryMenu.getAttribute('data-blur')).toBe('9');
     click('Управление категориями');
-    click('Переместить в категорию: Программа');
-    const moveMenu = screen.getByRole('menu', { name: 'Переместить в категорию: Программа' });
+    click('Обсуждения тренера: Анна');
+    click('Действия обсуждения: Программа');
+    const moveMenu = screen.getByRole('menu', { name: 'Действия обсуждения: Программа' });
     expect(moveMenu.getAttribute('data-preset')).toBe('blue');
     expect(moveMenu.getAttribute('data-optics')).toBe('true');
     expect(moveMenu.getAttribute('data-blur')).toBe('9');
@@ -396,10 +395,12 @@ describe('category actions', () => {
     state.clear.mockResolvedValue(undefined);
     render(<DiscussionsPage role="client" onNavigationContextChange={navigation} />);
     emit([[program, 'training'], [free, 'personal']], [earlier]);
-    click('К программе: Силовая');
+    click('Обсуждения тренера: Анна');
+    click('Действия обсуждения: Силовая');
+    click('К программе', 'menuitem');
     expect(state.ensure).not.toHaveBeenCalled();
     click('Назад к списку');
-    click('Переместить в категорию: Силовая');
+    click('Действия обсуждения: Силовая');
     expect(screen.queryByRole('menuitem', { name: 'Тренерские' })).toBeNull();
     expect(screen.queryByRole('menuitem', { name: 'Удалить чат' })).toBeNull();
     await act(async () => click(earlier.name, 'menuitem'));
@@ -408,7 +409,7 @@ describe('category actions', () => {
     expect(screen.getByRole('alert').textContent).toBe('Эта категория больше недоступна.');
     expect(threadButton('Силовая')).toBeTruthy();
 
-    click('Переместить в категорию: Силовая');
+    click('Действия обсуждения: Силовая');
     await act(async () => click('Питание', 'menuitem'));
     emit([[program, 'nutrition'], [free, 'personal']], [earlier]);
     expect(threadButton('Силовая')).toBeNull();
@@ -467,6 +468,7 @@ describe('category actions', () => {
     const page = <DiscussionsPage role="client" onNavigationContextChange={navigation} />;
     const view = render(page);
     emit([[program, 'training']]);
+    click('Обсуждения тренера: Анна');
     fireEvent.click(screen.getByRole('button', { name: 'Обсуждение: Анна, Программа' }));
     click('Личное', 'tab');
     await act(async () => opening.resolve(program.thread));
@@ -517,6 +519,8 @@ describe('category actions', () => {
     emit([[training, 'training'], [personal, 'personal']]);
     const badge = () => within(screen.getByRole('tab', { name: 'Обсуждения' })).getByText('8');
     expect(badge()).toBeTruthy();
+    expect(screen.getByLabelText('Непрочитанных в группе: 3')).toBeTruthy();
+    click('Обсуждения тренера: Анна');
     expect(screen.getByLabelText('Непрочитанных: 3')).toBeTruthy();
     click('Личное', 'tab');
     expect(badge()).toBeTruthy();
