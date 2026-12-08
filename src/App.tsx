@@ -87,8 +87,10 @@ function reducer(state: State, action: Action): State {
   switch (action.type) {
     case 'outside-telegram':
       return { status: 'outside-telegram' };
-    case 'password-session':
-      return { status: 'ready', startParam: null, activeRole: action.identity.role, password: action.identity };
+    case 'password-session': {
+      const activeRole = action.identity.roles ? resolveActiveRole(action.identity.roles) : action.identity.role;
+      return { status: 'ready', startParam: null, activeRole: activeRole ?? action.identity.role, password: action.identity };
+    }
     case 'loaded': {
       const activeRole = resolveActiveRole(action.me.roles, action.preferredRole);
       if (!activeRole) return {
@@ -106,7 +108,7 @@ function reducer(state: State, action: Action): State {
       };
     }
     case 'switch-role':
-      if (state.status !== 'ready' || !state.me?.roles.includes(action.role)) return state;
+      if (state.status !== 'ready' || !(state.password?.roles ?? state.me?.roles)?.includes(action.role)) return state;
       window.localStorage.setItem(ROLE_STORAGE_KEY, action.role);
       return { ...state, activeRole: action.role };
     case 'error':
@@ -483,7 +485,7 @@ function AppSession({ onSignedOut, browserIdentity }: {
   const userId = state.password ? state.password.userId : state.me.user.telegramUserId;
   const navigationProfile = state.password ? {
     user: { telegramUserId: null, userId, firstName: state.password.name, lastName: null, photoUrl: null, username: null },
-    roles: [state.activeRole],
+    roles: state.password.roles ?? [state.activeRole],
   } : state.me;
   const { firstName, lastName, photoUrl } = navigationProfile.user;
   const actor = { name: [firstName, lastName].filter(Boolean).join(' '), photoUrl };
@@ -633,6 +635,7 @@ function AppSession({ onSignedOut, browserIdentity }: {
             onScreenDiagnosticsDeepLinkConsumed={() => setInitialScreenDiagnosticsOpen(false)}
             previewWidth={previewWidth}
             onPreviewWidthChange={setPreviewWidth}
+            browserPinConfigured={password?.pinConfigured}
             browserLogout={password ? { state: logoutState, onClick: () => void signOut() } : undefined}
           />
         ) : state.activeRole === 'coach' ? (
