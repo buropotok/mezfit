@@ -52,9 +52,10 @@ Browser Back, Telegram BackButton and the in-app Back `IdentityAction` must reso
 When an already authorized discussion opens from its inbox row, `DiscussionsPage`
 passes the visible contact Avatar's viewport rectangle and resolved image URL
 through the public `DiscussionAvatarFlightContext` to `NavigationShell`.
-In the grouped Coach training inbox this source is the corresponding client
-header, not the leaf. The exact leaf key still identifies the handoff. Inside
-a client's workspace the existing Navbar identity is reused without a clone.
+In the grouped training inbox this source is the corresponding peer header
+(client in Coach, coach in Client), not the leaf. The exact leaf key still
+identifies the handoff. Inside a Coach client's workspace the existing Navbar
+identity is reused without a clone.
 The shell owns a temporary, non-interactive UI Kit Avatar in a body portal;
 the native navbar switches to its existing labeled Avatar + title identity.
 `IdentityAction.avatarSlotRef` exposes target geometry without scraping
