@@ -12,6 +12,8 @@ export interface PasswordBrowserIdentity {
   telegramUserId: null;
   login: string;
   role: Role;
+  roles?: Role[];
+  pinConfigured?: true;
   name: string;
 }
 
@@ -29,9 +31,19 @@ export function parseBrowserSession(value: unknown): BrowserSession | null {
   if (record.authenticated !== true) return null;
   if (record.telegramUserId === null) {
     const { userId, login, role, name } = record;
-    if (!isPasswordUserId(userId) || typeof login !== 'string' || !/^[a-z0-9_]{1,32}$/.test(login)
+    if (typeof userId !== 'string' || typeof login !== 'string' || !/^[a-z0-9_]{1,32}$/.test(login)
       || (role !== 'client' && role !== 'coach') || typeof name !== 'string' || name.length > 120) return null;
-    return { userId, telegramUserId: null, login, role, name };
+    const pinState = record.pinConfigured === true ? { pinConfigured: true as const } : {};
+    if (record.linkedTelegramAccount === true) {
+      const roles = record.roles;
+      if (!/^[1-9]\d{0,15}$/.test(userId) || Number(userId) >= 2 ** 52
+        || !Array.isArray(roles) || roles.length < 1 || roles.length > 2
+        || new Set(roles).size !== roles.length || !roles.includes(role)
+        || !roles.every((value): value is Role => value === 'client' || value === 'coach')) return null;
+      return { userId, telegramUserId: null, login, role, roles, name, ...pinState };
+    }
+    if (!isPasswordUserId(userId)) return null;
+    return { userId, telegramUserId: null, login, role, name, ...pinState };
   }
   if (typeof record.telegramUserId !== 'string'
       || !/^[1-9]\d{0,15}$/.test(record.telegramUserId)
