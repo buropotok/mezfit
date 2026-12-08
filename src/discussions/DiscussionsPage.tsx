@@ -537,7 +537,7 @@ export function DiscussionsPage({ role, relationshipId, notificationMessageId, o
     const date = discussionLocalDate(row.latest.createdAt);
     return (!from || date >= from) && (!to || date <= to);
   });
-  const groupedTraining = role === 'coach' && activeTab === 'training';
+  const groupedTraining = activeTab === 'training';
   const trainingGroups = groupedTraining ? groupCoachTrainingDiscussions(rows, inbox.rows) : [];
   const workspaceGroup = relationshipId ? trainingGroups.find(group => group.key === relationshipId) : undefined;
   const trainingCount = relationshipId ? (workspaceGroup?.workouts.length ?? 0) + (workspaceGroup?.other.length ?? 0) : trainingGroups.length;
@@ -641,7 +641,7 @@ export function DiscussionsPage({ role, relationshipId, notificationMessageId, o
     {groupedTraining ? <>
       {workoutLabels.failed ? <div className="stack"><Text variant="footnote" role="status">Не удалось загрузить названия и даты тренировок. Обсуждения доступны.</Text>
         <Button rounded tonal inline onClick={workoutLabels.retry}><Text variant="footnote">Повторить</Text></Button></div> : null}
-      <CoachTrainingDiscussionInbox groups={trainingGroups} relationshipId={relationshipId} limit={limit}
+      <CoachTrainingDiscussionInbox role={role} groups={trainingGroups} relationshipId={relationshipId} limit={limit}
         expanded={expandedGroups} onToggle={toggleTrainingGroup} labels={workoutLabels.labels}
         clientLimits={clientLimits} onMoreClient={showMoreClient}
         onOpen={(row, origin, src) => { void openChat(row, origin, src); }}
