@@ -280,8 +280,6 @@
               !/^\/ui-kit(?:[./-]|$)/.test(window.location.pathname)) {
             document.documentElement.setAttribute('data-browser-entry', '');
             document.documentElement.setAttribute('data-disable-page-zoom', '');
-            var viewport = document.querySelector('meta[name=viewport]');
-            if (viewport) viewport.content += ', maximum-scale=1, user-scalable=no';
             var themeColor = document.querySelector('meta[name=theme-color]');
             if (themeColor) themeColor.setAttribute('content', '#000000');
           }
