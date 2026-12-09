@@ -92,3 +92,62 @@ it('discards an asynchronous format check after the recorder is released', async
   });
   expect(onRecorded).not.toHaveBeenCalled();
 });
+
+it('times out when the browser never signals stop and ignores a late stop from that recording', async () => {
+  vi.useFakeTimers();
+  let deliverLateStop: (() => void) | null = null;
+  const stop = vi.spyOn(GenericMp4Recorder.prototype, 'stop').mockImplementationOnce(function (this: GenericMp4Recorder) {
+    this.state = 'inactive';
+    deliverLateStop = this.onstop;
+  });
+  try {
+    const onRecorded = vi.fn();
+    const { result } = renderHook(() => useVideoNoteRecorder(onRecorded));
+    await act(async () => { expect(await result.current.start()).toBe(true); });
+    let pendingStop!: Promise<unknown>;
+    act(() => { pendingStop = result.current.stop(); });
+    expect(result.current.status).toBe('processing');
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+    expect(await pendingStop).toBeNull();
+    expect(result.current.status).toBe('error');
+    expect(result.current.error).toContain('RECORDER_STOP_TIMEOUT');
+
+    await act(async () => { expect(await result.current.start()).toBe(true); });
+    act(() => deliverLateStop?.());
+    expect(result.current.status).toBe('recording');
+    expect(onRecorded).not.toHaveBeenCalled();
+
+    await act(async () => { expect(await result.current.stop()).toEqual(expect.objectContaining({ mimeType: 'video/mp4' })); });
+    expect(onRecorded).toHaveBeenCalledOnce();
+  } finally {
+    stop.mockRestore();
+    vi.useRealTimers();
+  }
+});
+
+it('times out separately if a stopped recording stalls during the format check', async () => {
+  vi.useFakeTimers();
+  try {
+    let finishCodec: ((codec: string) => void) | undefined;
+    media.deferredCodec = new Promise<string>(resolve => { finishCodec = resolve; });
+    const onRecorded = vi.fn();
+    const { result } = renderHook(() => useVideoNoteRecorder(onRecorded));
+    await act(async () => { expect(await result.current.start()).toBe(true); });
+    let pendingStop!: Promise<unknown>;
+    act(() => { pendingStop = result.current.stop(); });
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+    expect(result.current.status).toBe('processing');
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    expect(await pendingStop).toBeNull();
+    expect(result.current.status).toBe('error');
+    expect(result.current.error).toContain('RECORDING_VALIDATION_TIMEOUT');
+
+    await act(async () => { finishCodec?.('avc'); });
+    expect(result.current.status).toBe('error');
+    expect(onRecorded).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
+});
