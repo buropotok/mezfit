@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { Button } from 'konsta/react';
 import { FloatingActionButton, Icon } from '../ui';
 import { LiquidPopover } from '../ui/LiquidPopover';
 import { useRecordingCountdown } from '../video-note/useRecordingCountdown';
@@ -8,7 +9,7 @@ import type { VideoNoteFacingMode } from '../video-note/useVideoNoteCameraSessio
 import { DiscussionMediaStage } from './DiscussionMediaStage';
 import { DiscussionVideoReview } from './DiscussionVideoReview';
 import { shouldShowWebViewUpdate, VideoWebViewUpdatePopover } from '../video-note/VideoWebViewUpdatePopover';
-import { VIDEO_RECORDING_PROFILES } from '../video-note/video-recording-profile';
+import { usesSensorCameraDimensions, VIDEO_RECORDING_PROFILES } from '../video-note/video-recording-profile';
 import { hasCameraFrame, matchesCameraOrientation } from '../video-note/camera-orientation';
 
 const topControls: CSSProperties = { top: 'calc(1rem + var(--discussion-media-safe-top))', bottom: 'auto' };
@@ -23,6 +24,7 @@ const switchWithGallery: CSSProperties = {
 const recordIconSize = { width: 28, height: 28 };
 
 interface Props {
+  nativeCaptureOnTimeout?: boolean;
   onCancel: () => void;
   onGallery?: () => void;
   onUse: (file: File) => void;
@@ -36,12 +38,15 @@ function phoneVideoProfile(): 'portrait' | 'landscape' {
     ? 'portrait' : 'landscape';
 }
 
-export function DiscussionVideoRecorder({ onCancel, onGallery, onUse, onTrimFallback }: Props) {
+export function DiscussionVideoRecorder({ nativeCaptureOnTimeout, onCancel, onGallery, onUse, onTrimFallback }: Props) {
   const [profile] = useState(phoneVideoProfile);
   const [selectedFacing, setSelectedFacing] = useState<VideoNoteFacingMode | null>(null);
   const [clip, setClip] = useState<VideoNoteRecording | null>(null);
   const cameraPreview = useRef<HTMLVideoElement>(null);
-  const { start, stop, stream, status, error, elapsedMs, unsupportedFormat, dismissUnsupportedFormat } = useVideoNoteRecorder(setClip, profile, true);
+  const nativeCamera = useRef<HTMLInputElement>(null);
+  const { start, stop, stream, status, error, elapsedMs, stopTimedOut, unsupportedFormat, dismissUnsupportedFormat } =
+    useVideoNoteRecorder(setClip, profile, true);
+  const canUseNativeCamera = nativeCaptureOnTimeout && usesSensorCameraDimensions();
   const showWebViewUpdate = shouldShowWebViewUpdate(unsupportedFormat);
   const delayTrigger = useRef<HTMLElement>(null);
   const [delayOpen, setDelayOpen] = useState(false);
@@ -104,6 +109,11 @@ export function DiscussionVideoRecorder({ onCancel, onGallery, onUse, onTrimFall
         onRetake={() => setClip(null)} />
       : <video key="camera" ref={cameraPreview} autoPlay muted playsInline aria-label="Изображение с камеры"
         onLoadedData={checkPreviewOrientation} onResize={checkPreviewOrientation} />}
+    {canUseNativeCamera && <input ref={nativeCamera} type="file" accept="video/*" capture={facing} hidden onChange={event => {
+      const file = event.currentTarget.files?.[0];
+      event.currentTarget.value = '';
+      if (file) onUse(file);
+    }} />}
     <FloatingActionButton label="Назад" icon="arrow-left" placement="left" style={{ ...topControls, ...leftControl }} onClick={onCancel} />
     {countingDown && <Text variant="headline" role="status" className="discussion-video-recorder__status">
       Запись через {countdown.remaining} сек.
@@ -132,7 +142,9 @@ export function DiscussionVideoRecorder({ onCancel, onGallery, onUse, onTrimFall
         icon="camera-rotate" disabled={delayOpen || delayPresented}
         className={onGallery ? 'discussion-video-recorder__switch-with-gallery' : undefined}
         style={onGallery ? switchWithGallery : { ...bottomControls, ...rightControl }} onClick={() => setSelectedFacing(nextFacing)} />
-      {stream && status === 'idle'
+      {canUseNativeCamera && stopTimedOut ? <div style={{ ...centerControl, position: 'absolute', zIndex: 2 }}>
+        <Button rounded onClick={() => nativeCamera.current?.click()}>Камера iPhone</Button>
+      </div> : stream && status === 'idle'
         ? <FloatingActionButton label="Начать запись" disabled={delayOpen} style={centerControl} onClick={beginRecording}>
           <Icon name="record-circle" className="discussion-video-recorder__record-icon" style={recordIconSize} />
         </FloatingActionButton>
