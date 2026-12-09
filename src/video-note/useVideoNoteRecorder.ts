@@ -18,7 +18,7 @@ export interface VideoNoteRecording {
 
 export type VideoNoteRecorderStatus = 'idle' | 'requesting' | 'recording' | 'processing' | 'error';
 const UNSUPPORTED_AVC = Symbol('unsupported-avc');
-const RECORDER_STOP_TIMEOUT_MS = 10_000;
+const RECORDER_STOP_TIMEOUT_MS = 5_000;
 const RECORDING_VALIDATION_TIMEOUT_MS = 15_000;
 const STOP_RECOVERY_DURATION_TOLERANCE_MS = 500;
 
