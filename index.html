@@ -11,10 +11,18 @@
       }
     </script>
     <meta name="theme-color" content="#101114" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <link rel="manifest" href="/manifest.webmanifest" />
     <title>Mezfit</title>
     <link rel="stylesheet" href="/src/auth/browserEntry.css" />
     <noscript><style>#browser-entry { display: grid; }</style></noscript>
     <style>
+      @layer mezfit-browser-gestures {
+        :where(html[data-disable-page-zoom], html[data-disable-page-zoom] *) {
+          touch-action: pan-x pan-y;
+        }
+      }
+
       #mezfit-boot-diagnostics {
         position: fixed;
         top: 16px;
@@ -271,6 +279,7 @@
           if ((host === 'mezfit.online' || host === 'localhost' || host === '127.0.0.1') &&
               !/^\/ui-kit(?:[./-]|$)/.test(window.location.pathname)) {
             document.documentElement.setAttribute('data-browser-entry', '');
+            document.documentElement.setAttribute('data-disable-page-zoom', '');
             var themeColor = document.querySelector('meta[name=theme-color]');
             if (themeColor) themeColor.setAttribute('content', '#000000');
           }
