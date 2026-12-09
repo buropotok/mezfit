@@ -1,4 +1,4 @@
-import { isWebInviteToken } from './invite/webInviteUrl';
+import { isWebInviteToken, webInviteUrl } from './invite/webInviteUrl';
 import type { DexieCloudOptions } from 'dexie-cloud-addon';
 import type { VideoRecordingDiagnostic } from '../shared/video-recording-diagnostic';
 import { isPasswordUserId, parseBrowserSession, type BrowserSession, type PasswordBrowserIdentity } from './auth/browserSession';
@@ -573,7 +573,7 @@ function invalidWebInviteResponse(): never {
 export async function createBrowserInvitation(coachName: string, signal?: AbortSignal): Promise<string> {
   const value = await browserInvitation({ action: 'create', coachName }, signal);
   if (!isRecord(value) || !isWebInviteToken(value.token)) invalidWebInviteResponse();
-  return 'https://mezfit.online/invite#' + value.token;
+  return webInviteUrl(value.token);
 }
 
 export async function previewBrowserInvitation(token: string, signal?: AbortSignal): Promise<string> {

@@ -72,6 +72,11 @@ test('the allowlisted invitation context is preserved and all navigation stays o
   ]) assert.equal(resolveDestination(search), null);
 });
 
+test('a current web invitation enters the app with its token in the URL fragment', () => {
+  const token = 'aB7_-'.repeat(8) + 'Ab7';
+  assert.equal(resolveDestination('?invite=' + token), 'https://mezfit.online/invite#' + token);
+});
+
 function browser(search = '') {
   const elements = new Map();
   const documentEvents = {};

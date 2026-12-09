@@ -9,6 +9,7 @@ export function resolveDestination(search) {
   if (values.length === 0) return MEZFIT_URL;
   // This is only transport validation; the application must validate the invite.
   if (values.length !== 1 || !/^[A-Za-z0-9_-]{1,128}$/.test(values[0])) return null;
+  if (values[0].length === 43) return new URL('invite#' + values[0], MEZFIT_URL).href;
   return new URL('invite/' + encodeURIComponent(values[0]), MEZFIT_URL).href;
 }
 

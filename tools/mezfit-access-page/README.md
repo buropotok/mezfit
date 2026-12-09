@@ -17,6 +17,7 @@ Popover geometry and Liquid Convex material tokens.
 | Entry | Destination after successful connection |
 | --- | --- |
 | `https://mezfit.ru/` | `https://mezfit.online/` |
+| `https://mezfit.ru/?invite=TOKEN` with a 43-character web invitation token | `https://mezfit.online/invite#TOKEN` |
 | `https://mezfit.ru/?invite=Ab7xK9` | `https://mezfit.online/invite/Ab7xK9` |
 
 Only one nonempty invitation token of 1–128 ASCII letters, digits,
