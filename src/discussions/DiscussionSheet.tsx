@@ -932,7 +932,7 @@ function OpenDiscussion({ repository, threadId, anchor, focusMessageId, onClose,
         </div>
       </div>}
     </DiscussionMediaStage>}
-    {!readOnly && cameraOpen && <DiscussionVideoRecorder onCancel={() => setCameraOpen(false)}
+    {!readOnly && cameraOpen && <DiscussionVideoRecorder nativeCaptureOnTimeout={browserMedia} onCancel={() => setCameraOpen(false)}
       onTrimFallback={setAttachmentSaveNotice}
       onGallery={() => {
         setCameraOpen(false);
