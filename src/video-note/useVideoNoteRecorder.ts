@@ -1,3 +1,4 @@
+import type { Input as MediaInput } from 'mediabunny';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { withErrorCode } from '../../shared/app-error-codes';
 import { useVideoNoteCameraSession, type VideoNoteFacingMode } from './useVideoNoteCameraSession';
@@ -17,6 +18,8 @@ export interface VideoNoteRecording {
 
 export type VideoNoteRecorderStatus = 'idle' | 'requesting' | 'recording' | 'processing' | 'error';
 const UNSUPPORTED_AVC = Symbol('unsupported-avc');
+const RECORDER_STOP_TIMEOUT_MS = 10_000;
+const RECORDING_VALIDATION_TIMEOUT_MS = 15_000;
 
 type CameraOptions = { requireFacing?: boolean } & (
   { video: HTMLVideoElement | null; profile: Exclude<VideoRecordingProfile, 'circle'>; recordExistingPreview?: true }
@@ -59,6 +62,7 @@ export function useVideoNoteRecorder(onRecorded?: (clip: VideoNoteRecording) => 
   const mountedRef = useRef(false);
   const epochRef = useRef(0);
   const recorderRef = useRef<MediaRecorder | null>(null);
+  const validationInputRef = useRef<MediaInput | null>(null);
   const recordingStreamRef = useRef<MediaStream | null>(null);
   const resolveStopRef = useRef<((clip: VideoNoteRecording | null) => void) | null>(null);
   const startedAtRef = useRef(0);
@@ -108,6 +112,9 @@ export function useVideoNoteRecorder(onRecorded?: (clip: VideoNoteRecording) => 
       if (mountedRef.current) setStream(null);
     }
     clearTimers();
+    const input = validationInputRef.current;
+    validationInputRef.current = null;
+    input?.dispose();
     const recorder = recorderRef.current;
     recorderRef.current = null;
     if (recorder) {
@@ -131,6 +138,15 @@ export function useVideoNoteRecorder(onRecorded?: (clip: VideoNoteRecording) => 
     if (mountedRef.current) { setStream(null); setError(''); }
   }, [cancel, releaseCamera]);
 
+  const failProcessing = useCallback((
+    code: VideoRecordingErrorCode, message: string, extra?: VideoRecordingDiagnostic['device'],
+  ) => {
+    reportFailure(code, extra);
+    release();
+    setError(withErrorCode(message, code));
+    updateStatus('error');
+  }, [release, reportFailure, updateStatus]);
+
   const stop = useCallback((): Promise<VideoNoteRecording | null> => {
     const recorder = recorderRef.current;
     if (statusRef.current !== 'recording' || !recorder || recorder.state !== 'recording') {
@@ -141,17 +157,17 @@ export function useVideoNoteRecorder(onRecorded?: (clip: VideoNoteRecording) => 
     updateStatus('processing');
     return new Promise(resolve => {
       resolveStopRef.current = resolve;
+      deadlineRef.current = window.setTimeout(() => {
+        if (recorderRef.current !== recorder) return;
+        failProcessing('RECORDER_STOP_TIMEOUT', 'Браузер не завершил запись. Попробуйте записать видео ещё раз.',
+          { recorderMimeType: recorder.mimeType });
+      }, RECORDER_STOP_TIMEOUT_MS);
       try { recorder.stop(); }
       catch {
-        resolveStopRef.current = null;
-        resolve(null);
-        reportFailure('RECORDER_STOP_FAILED');
-        release();
-        setError(withErrorCode('Не удалось завершить запись. Попробуйте ещё раз.', 'RECORDER_STOP_FAILED'));
-        updateStatus('error');
+        failProcessing('RECORDER_STOP_FAILED', 'Не удалось завершить запись. Попробуйте ещё раз.');
       }
     });
-  }, [release, clearTimers, reportFailure, updateStatus]);
+  }, [clearTimers, failProcessing, updateStatus]);
 
   const start = useCallback(async (
     facing: VideoNoteFacingMode = 'user',
@@ -414,23 +430,35 @@ export function useVideoNoteRecorder(onRecorded?: (clip: VideoNoteRecording) => 
           // A generic container MIME cannot guarantee an editor-compatible codec.
           if (validType && !interrupted && blob.size > 0 &&
             (options.mimeType === 'video/mp4' || isWebm)) {
+            deadlineRef.current = window.setTimeout(() => {
+              if (epoch !== epochRef.current) return;
+              failProcessing('RECORDING_VALIDATION_TIMEOUT', 'Проверка записанного видео затянулась. Попробуйте записать его ещё раз.', {
+                recorderMimeType, selectedFormat: options.mimeType, recordingSizeBytes: String(blob.size),
+              });
+            }, RECORDING_VALIDATION_TIMEOUT_MS);
             try {
               const media = await import('mediabunny');
               const { Input, BlobSource } = media;
               if (epoch !== epochRef.current) return;
               const input = new Input({ formats: [isWebm ? media.WEBM : media.MP4], source: new BlobSource(blob) });
+              validationInputRef.current = input;
               try {
                 const track = await input.getPrimaryVideoTrack();
+                if (epoch !== epochRef.current) return;
                 const codec = await track?.getCodec();
                 validType = isWebm ? codec === 'vp8' || codec === 'vp9' : codec === 'avc';
               } finally {
-                input.dispose();
+                if (validationInputRef.current === input) {
+                  validationInputRef.current = null;
+                  input.dispose();
+                }
               }
             } catch {
               validType = false;
             }
           }
           if (!mountedRef.current || epoch !== epochRef.current) return;
+          clearTimers();
           if (interrupted || !validType || blob.size === 0) {
             reportFailure(interrupted ? 'RECORDER_INTERRUPTED'
               : blob.size === 0 ? 'RECORDING_EMPTY' : 'RECORDED_FORMAT_INVALID', {
@@ -477,7 +505,7 @@ export function useVideoNoteRecorder(onRecorded?: (clip: VideoNoteRecording) => 
       updateStatus('error');
       return false;
     }
-  }, [acquire, clearTimers, discardCamera, liveStream, maxDurationMs, prepare, profile, release, reportFailure, stop, updateStatus]);
+  }, [acquire, clearTimers, discardCamera, failProcessing, liveStream, maxDurationMs, prepare, profile, release, reportFailure, stop, updateStatus]);
 
   useEffect(() => {
     mountedRef.current = true;
