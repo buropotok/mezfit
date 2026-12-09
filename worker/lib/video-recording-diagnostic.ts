@@ -22,6 +22,8 @@ const errorLabels: Partial<Record<VideoRecordingDiagnostic['errorCode'], string>
   RECORDER_START_FAILED: 'MediaRecorder не запустился',
   RECORDER_RUNTIME_FAILED: 'Ошибка во время записи',
   RECORDER_STOP_FAILED: 'Не удалось завершить запись',
+  RECORDER_STOP_TIMEOUT: 'Браузер не завершил запись вовремя',
+  RECORDING_VALIDATION_TIMEOUT: 'Истекло время проверки файла после записи',
   RECORDER_INTERRUPTED: 'Запись была прервана',
   RECORDING_EMPTY: 'Получен пустой видеофайл',
   RECORDED_FORMAT_INVALID: 'Фактический формат записи не подходит редактору',
