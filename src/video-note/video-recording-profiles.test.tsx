@@ -224,8 +224,11 @@ it.each([
     const lateStop = Recorder.latest.onstop;
     let pendingStop!: ReturnType<typeof result.current.stop>;
     act(() => { pendingStop = result.current.stop(); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(4_999); });
+    expect(result.current.status).toBe('processing');
+    expect(recorded).not.toHaveBeenCalled();
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(10_000);
+      await vi.advanceTimersByTimeAsync(1);
       const clip = await pendingStop;
       if (recovered) expect(clip).toEqual(expect.objectContaining({ mimeType: 'video/mp4', durationMs: 4900 }));
       else expect(clip).toBeNull();
