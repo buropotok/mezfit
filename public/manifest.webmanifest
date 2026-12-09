@@ -1,0 +1,10 @@
+{
+  "name": "Mezfit",
+  "short_name": "Mezfit",
+  "id": "/",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "theme_color": "#101114",
+  "background_color": "#101114"
+}
