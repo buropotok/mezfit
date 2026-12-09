@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { KonstaProvider } from 'konsta/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { VideoNoteFacingMode } from '../video-note/useVideoNoteCameraSession';
@@ -245,4 +245,46 @@ it('recovers the native portrait preview before recording when the rear HD strea
   fireEvent.click(shutter);
   expect(record).toHaveBeenCalledExactlyOnceWith(rear.stream);
   expect(getUserMedia).toHaveBeenCalledOnce();
+});
+
+it('opens the iPhone system camera after a browser recorder stop timeout and returns its file', async () => {
+  const rear = camera('environment');
+  const { getUserMedia } = openRecorder();
+  getUserMedia.mockResolvedValue(rear.stream);
+  const onUse = vi.fn();
+  const userAgent = vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (iPhone)');
+  try {
+    render(<KonstaProvider theme="ios" dark>
+      <DiscussionVideoRecorder nativeCaptureOnTimeout onCancel={() => {}} onUse={onUse} />
+    </KonstaProvider>);
+    const preview = screen.getByLabelText<HTMLVideoElement>('Изображение с камеры');
+    await waitFor(() => expect(preview.srcObject).toBe(rear.stream));
+    const landscape = window.screen.orientation?.type.startsWith('landscape');
+    await showFrame(preview, landscape ? 1280 : 720, landscape ? 720 : 1280);
+    expect(screen.queryByRole('button', { name: 'Камера iPhone' })).toBeNull();
+
+    vi.useFakeTimers();
+    fireEvent.click(screen.getByRole('button', { name: 'Начать запись' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Остановить запись' }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+
+    expect(screen.getByRole('alert').textContent).toContain('RECORDER_STOP_TIMEOUT');
+    const dialog = screen.getByRole('dialog', { name: 'Запись видео' });
+    const input = dialog.querySelector<HTMLInputElement>('input[type=file][capture="environment"]');
+    expect(input?.accept).toBe('video/*');
+    if (!input) throw new Error('Native video capture input was not rendered');
+    const click = vi.spyOn(input, 'click').mockImplementation(() => {});
+    fireEvent.click(screen.getByRole('button', { name: 'Камера iPhone' }));
+    expect(click).toHaveBeenCalledOnce();
+    act(() => { window.dispatchEvent(new Event('pagehide')); });
+    expect(dialog.contains(input)).toBe(true);
+    fireEvent.change(input, { target: { files: [] } });
+    expect(onUse).not.toHaveBeenCalled();
+    const file = new File(['recording'], 'clip.mov', { type: 'video/quicktime' });
+    fireEvent.change(input, { target: { files: [file] } });
+    expect(onUse).toHaveBeenCalledExactlyOnceWith(file);
+  } finally {
+    vi.useRealTimers();
+    userAgent.mockRestore();
+  }
 });
