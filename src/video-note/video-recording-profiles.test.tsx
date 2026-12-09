@@ -245,3 +245,39 @@ it.each([
     stop.mockRestore();
   }
 });
+
+it('completes repeated iPhone recordings as soon as the final file arrives without a stop event', async () => {
+  camera();
+  const userAgent = vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (iPhone)');
+  const browserStart = vi.spyOn(Recorder.prototype, 'start');
+  const browserStop = vi.spyOn(Recorder.prototype, 'stop').mockImplementation(function (this: Recorder) {
+    this.state = 'inactive';
+    this.ondataavailable?.({ data: new Blob(['complete video'], { type: mimeType }) });
+  });
+  try {
+    const recorded = vi.fn();
+    const { result } = renderHook(() => useVideoNoteRecorder(recorded, 'portrait'));
+    await act(async () => { await result.current.start('user', true); });
+    const video = attachedPreview(result.current.stream, 720, 1280);
+
+    for (let take = 1; take <= 2; take++) {
+      await act(async () => {
+        expect(await result.current.start('user', false, { video, profile: 'portrait' })).toBe(true);
+        await vi.advanceTimersByTimeAsync(1000);
+      });
+      const lateStop = Recorder.latest.onstop;
+      await act(async () => {
+        await expect(result.current.stop()).resolves.toMatchObject({ mimeType: 'video/mp4', durationMs: 1000 });
+      });
+      act(() => lateStop?.());
+      expect(result.current.status).toBe('idle');
+      expect(recorded).toHaveBeenCalledTimes(take);
+    }
+
+    expect(browserStart.mock.calls).toEqual([[], []]);
+  } finally {
+    browserStop.mockRestore();
+    browserStart.mockRestore();
+    userAgent.mockRestore();
+  }
+});
