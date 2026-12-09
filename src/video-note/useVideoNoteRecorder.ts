@@ -1,4 +1,4 @@
-import type { Input as MediaInput } from 'mediabunny';
+import type { Input as MediaInput, InputAudioTrack, InputVideoTrack } from 'mediabunny';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { withErrorCode } from '../../shared/app-error-codes';
 import { useVideoNoteCameraSession, type VideoNoteFacingMode } from './useVideoNoteCameraSession';
@@ -18,8 +18,19 @@ export interface VideoNoteRecording {
 
 export type VideoNoteRecorderStatus = 'idle' | 'requesting' | 'recording' | 'processing' | 'error';
 const UNSUPPORTED_AVC = Symbol('unsupported-avc');
-const RECORDER_STOP_TIMEOUT_MS = 10_000;
+const RECORDER_STOP_TIMEOUT_MS = 5_000;
 const RECORDING_VALIDATION_TIMEOUT_MS = 15_000;
+const STOP_RECOVERY_DURATION_TOLERANCE_MS = 500;
+
+async function trackDurationMs(track: InputVideoTrack | InputAudioTrack): Promise<number> {
+  const [start, end] = await Promise.all([track.getFirstTimestamp(), track.computeDuration()]);
+  return (end - start) * 1000;
+}
+
+function coversRecording(durationMs: number, expectedMs: number): boolean {
+  return Number.isFinite(durationMs) && durationMs > 0
+    && Math.abs(durationMs - expectedMs) <= STOP_RECOVERY_DURATION_TOLERANCE_MS;
+}
 
 type CameraOptions = { requireFacing?: boolean } & (
   { video: HTMLVideoElement | null; profile: Exclude<VideoRecordingProfile, 'circle'>; recordExistingPreview?: true }
@@ -62,6 +73,7 @@ export function useVideoNoteRecorder(onRecorded?: (clip: VideoNoteRecording) => 
   const mountedRef = useRef(false);
   const epochRef = useRef(0);
   const recorderRef = useRef<MediaRecorder | null>(null);
+  const onStopTimeoutRef = useRef<(() => void) | null>(null);
   const validationInputRef = useRef<MediaInput | null>(null);
   const recordingStreamRef = useRef<MediaStream | null>(null);
   const resolveStopRef = useRef<((clip: VideoNoteRecording | null) => void) | null>(null);
@@ -117,6 +129,7 @@ export function useVideoNoteRecorder(onRecorded?: (clip: VideoNoteRecording) => 
     input?.dispose();
     const recorder = recorderRef.current;
     recorderRef.current = null;
+    onStopTimeoutRef.current = null;
     if (recorder) {
       recorder.ondataavailable = null;
       recorder.onstop = null;
@@ -159,8 +172,7 @@ export function useVideoNoteRecorder(onRecorded?: (clip: VideoNoteRecording) => 
       resolveStopRef.current = resolve;
       deadlineRef.current = window.setTimeout(() => {
         if (recorderRef.current !== recorder) return;
-        failProcessing('RECORDER_STOP_TIMEOUT', 'Браузер не завершил запись. Попробуйте записать видео ещё раз.',
-          { recorderMimeType: recorder.mimeType });
+        onStopTimeoutRef.current?.();
       }, RECORDER_STOP_TIMEOUT_MS);
       try { recorder.stop(); }
       catch {
@@ -408,9 +420,17 @@ export function useVideoNoteRecorder(onRecorded?: (clip: VideoNoteRecording) => 
         setError(withErrorCode('Произошла ошибка видеозаписи. Попробуйте ещё раз.', 'RECORDER_RUNTIME_FAILED'));
         updateStatus('error');
       };
-      activeRecorder.onstop = () => {
+      const expectAudio = source.getTracks().some(track => track.kind === 'audio');
+      const failStopTimeout = (details: VideoRecordingDiagnostic['device']) => {
+        failProcessing('RECORDER_STOP_TIMEOUT', 'Браузер не завершил запись. Попробуйте записать видео ещё раз.', details);
+      };
+      const finishRecording = (withoutStopEvent: boolean) => {
         if (recorderRef.current !== activeRecorder || epoch !== epochRef.current) return;
         recorderRef.current = null;
+        onStopTimeoutRef.current = null;
+        activeRecorder.ondataavailable = null;
+        activeRecorder.onstop = null;
+        activeRecorder.onerror = null;
         clearTimers();
         recordingStreamRef.current?.getTracks().forEach(track => { track.enabled = false; });
         recordingStreamRef.current = null;
@@ -424,12 +444,15 @@ export function useVideoNoteRecorder(onRecorded?: (clip: VideoNoteRecording) => 
         const blob = new Blob(chunks, { type: mimeType });
         const durationMs = Math.min(maxDurationMs, Math.max(1, stoppedAtRef.current - startedAtRef.current));
         const interrupted = !stoppedAtRef.current;
+        const stopDetails = { recorderMimeType, selectedFormat: options.mimeType,
+          recordingSizeBytes: String(blob.size), recordingDurationMs: String(durationMs) };
 
         const finish = async () => {
           let validType = validReportedType;
+          let recoveredDurationMs: number | undefined;
           // A generic container MIME cannot guarantee an editor-compatible codec.
           if (validType && !interrupted && blob.size > 0 &&
-            (options.mimeType === 'video/mp4' || isWebm)) {
+            (withoutStopEvent || options.mimeType === 'video/mp4' || isWebm)) {
             deadlineRef.current = window.setTimeout(() => {
               if (epoch !== epochRef.current) return;
               failProcessing('RECORDING_VALIDATION_TIMEOUT', 'Проверка записанного видео затянулась. Попробуйте записать его ещё раз.', {
@@ -447,6 +470,16 @@ export function useVideoNoteRecorder(onRecorded?: (clip: VideoNoteRecording) => 
                 if (epoch !== epochRef.current) return;
                 const codec = await track?.getCodec();
                 validType = isWebm ? codec === 'vp8' || codec === 'vp9' : codec === 'avc';
+                if (withoutStopEvent && track && validType && epoch === epochRef.current) {
+                  const videoDuration = await trackDurationMs(track);
+                  if (epoch !== epochRef.current) return;
+                  const audio = expectAudio ? await input.getPrimaryAudioTrack() : null;
+                  if (epoch !== epochRef.current) return;
+                  const audioDuration = audio ? await trackDurationMs(audio) : expectAudio ? 0 : videoDuration;
+                  if (coversRecording(videoDuration, durationMs) && coversRecording(audioDuration, durationMs)) {
+                    recoveredDurationMs = Math.min(maxDurationMs, Math.max(1, Math.round(videoDuration)));
+                  }
+                }
               } finally {
                 if (validationInputRef.current === input) {
                   validationInputRef.current = null;
@@ -459,6 +492,10 @@ export function useVideoNoteRecorder(onRecorded?: (clip: VideoNoteRecording) => 
           }
           if (!mountedRef.current || epoch !== epochRef.current) return;
           clearTimers();
+          if (withoutStopEvent && recoveredDurationMs === undefined) {
+            failStopTimeout(stopDetails);
+            return;
+          }
           if (interrupted || !validType || blob.size === 0) {
             reportFailure(interrupted ? 'RECORDER_INTERRUPTED'
               : blob.size === 0 ? 'RECORDING_EMPTY' : 'RECORDED_FORMAT_INVALID', {
@@ -476,7 +513,8 @@ export function useVideoNoteRecorder(onRecorded?: (clip: VideoNoteRecording) => 
               interrupted ? 'RECORDER_INTERRUPTED' : !validType ? 'RECORDED_FORMAT_INVALID' : 'RECORDING_EMPTY'));
             updateStatus('error');
           } else {
-            const clip = { blob, mimeType, durationMs,
+            if (withoutStopEvent) reportFailure('RECORDER_STOP_TIMEOUT', stopDetails);
+            const clip = { blob, mimeType, durationMs: recoveredDurationMs ?? durationMs,
               capture: { settings, recorderMimeType, videoBitsPerSecond: activeRecorder.videoBitsPerSecond } };
             updateStatus('idle');
             resolveStopRef.current?.(clip);
@@ -485,6 +523,14 @@ export function useVideoNoteRecorder(onRecorded?: (clip: VideoNoteRecording) => 
           resolveStopRef.current = null;
         };
         void finish();
+      };
+      activeRecorder.onstop = () => finishRecording(false);
+      onStopTimeoutRef.current = () => {
+        if (ordinary && activeRecorder.state === 'inactive' && chunks.length) {
+          finishRecording(true);
+        } else {
+          failStopTimeout({ recorderMimeType: activeRecorder.mimeType, selectedFormat: options.mimeType });
+        }
       };
       setElapsedMs(0);
       updateStatus('recording');

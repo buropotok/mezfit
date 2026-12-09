@@ -3,6 +3,30 @@ import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useVideoNoteRecorder } from './useVideoNoteRecorder';
 
+const recoveredMedia = vi.hoisted(() => ({ videoSeconds: 0, audioSeconds: 0 }));
+vi.mock('mediabunny', () => ({
+  MP4: {},
+  WEBM: {},
+  BlobSource: class { constructor(_blob: Blob) {} },
+  Input: class {
+    constructor(_options: unknown) {}
+    async getPrimaryVideoTrack() {
+      return {
+        getCodec: async () => 'avc',
+        getFirstTimestamp: async () => 0,
+        computeDuration: async () => recoveredMedia.videoSeconds,
+      };
+    }
+    async getPrimaryAudioTrack() {
+      return recoveredMedia.audioSeconds > 0 ? {
+        getFirstTimestamp: async () => 0,
+        computeDuration: async () => recoveredMedia.audioSeconds,
+      } : null;
+    }
+    dispose() {}
+  },
+}));
+
 const mimeType = 'video/mp4;codecs=avc1,mp4a.40.2';
 const getUserMedia = vi.fn();
 const previousDevices = Object.getOwnPropertyDescriptor(navigator, 'mediaDevices');
@@ -170,5 +194,54 @@ it.each([
   } else {
     expect(Recorder.latest).toBe(previousRecorder);
     expect(result.current.error).toContain('не отдаёт вертикальный кадр');
+  }
+});
+
+it.each([
+  { videoSeconds: 4.9, audioSeconds: 5, recovered: true },
+  { videoSeconds: 3, audioSeconds: 5, recovered: false },
+  { videoSeconds: 5, audioSeconds: 0, recovered: false },
+])('checks video and audio coverage when stop never arrives ($videoSeconds s video, $audioSeconds s audio)', async ({
+  videoSeconds, audioSeconds, recovered,
+}) => {
+  camera();
+  recoveredMedia.videoSeconds = videoSeconds;
+  recoveredMedia.audioSeconds = audioSeconds;
+  const stop = vi.spyOn(Recorder.prototype, 'stop').mockImplementationOnce(function (this: Recorder) {
+    this.state = 'inactive';
+    this.ondataavailable?.({ data: new Blob(['recording'], { type: mimeType }) });
+  });
+  try {
+    const recorded = vi.fn();
+    const { result } = renderHook(() => useVideoNoteRecorder(recorded, 'portrait'));
+    await act(async () => { await result.current.start('user', true); });
+    const video = attachedPreview(result.current.stream, 720, 1280);
+    await act(async () => {
+      expect(await result.current.start('user', false, { video, profile: 'portrait' })).toBe(true);
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+
+    const lateStop = Recorder.latest.onstop;
+    let pendingStop!: ReturnType<typeof result.current.stop>;
+    act(() => { pendingStop = result.current.stop(); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(4_999); });
+    expect(result.current.status).toBe('processing');
+    expect(recorded).not.toHaveBeenCalled();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+      const clip = await pendingStop;
+      if (recovered) expect(clip).toEqual(expect.objectContaining({ mimeType: 'video/mp4', durationMs: 4900 }));
+      else expect(clip).toBeNull();
+    });
+    act(() => lateStop?.());
+    if (recovered) {
+      expect(result.current.status).toBe('idle');
+      expect(recorded).toHaveBeenCalledOnce();
+    } else {
+      expect(result.current.error).toContain('RECORDER_STOP_TIMEOUT');
+      expect(recorded).not.toHaveBeenCalled();
+    }
+  } finally {
+    stop.mockRestore();
   }
 });
