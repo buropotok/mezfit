@@ -18,6 +18,8 @@ export interface VideoNoteRecording {
 
 export type VideoNoteRecorderStatus = 'idle' | 'requesting' | 'recording' | 'processing' | 'error';
 const UNSUPPORTED_AVC = Symbol('unsupported-avc');
+const STOP_TIMED_OUT = Symbol('recorder-stop-timeout');
+const STOP_TIMEOUT_MESSAGE = 'Браузер не завершил запись. Попробуйте записать видео ещё раз.';
 const RECORDER_STOP_TIMEOUT_MS = 5_000;
 const RECORDING_VALIDATION_TIMEOUT_MS = 15_000;
 const STOP_RECOVERY_DURATION_TOLERANCE_MS = 500;
@@ -66,7 +68,7 @@ export function useVideoNoteRecorder(onRecorded?: (clip: VideoNoteRecording) => 
   const camera = useVideoNoteCameraSession(profile, session);
   const { acquire, liveStream, prepare, release: releaseCamera, discard: discardCamera } = camera;
   const [status, setStatus] = useState<VideoNoteRecorderStatus>('idle');
-  const [recordingError, setError] = useState<string | typeof UNSUPPORTED_AVC>('');
+  const [recordingError, setError] = useState<string | typeof UNSUPPORTED_AVC | typeof STOP_TIMED_OUT>('');
   const [stream, setStream] = useState<MediaStream | null>(null);
   const [elapsedMs, setElapsedMs] = useState(0);
   const statusRef = useRef<VideoNoteRecorderStatus>('idle');
@@ -156,7 +158,7 @@ export function useVideoNoteRecorder(onRecorded?: (clip: VideoNoteRecording) => 
   ) => {
     reportFailure(code, extra);
     release();
-    setError(withErrorCode(message, code));
+    setError(code === 'RECORDER_STOP_TIMEOUT' ? STOP_TIMED_OUT : withErrorCode(message, code));
     updateStatus('error');
   }, [release, reportFailure, updateStatus]);
 
@@ -422,7 +424,7 @@ export function useVideoNoteRecorder(onRecorded?: (clip: VideoNoteRecording) => 
       };
       const expectAudio = source.getTracks().some(track => track.kind === 'audio');
       const failStopTimeout = (details: VideoRecordingDiagnostic['device']) => {
-        failProcessing('RECORDER_STOP_TIMEOUT', 'Браузер не завершил запись. Попробуйте записать видео ещё раз.', details);
+        failProcessing('RECORDER_STOP_TIMEOUT', STOP_TIMEOUT_MESSAGE, details);
       };
       const finishRecording = (withoutStopEvent: boolean) => {
         if (recorderRef.current !== activeRecorder || epoch !== epochRef.current) return;
@@ -571,10 +573,11 @@ export function useVideoNoteRecorder(onRecorded?: (clip: VideoNoteRecording) => 
   }, []);
 
   const unsupportedFormat = recordingError === UNSUPPORTED_AVC;
-  const error = unsupportedFormat
-    ? withErrorCode('Этот Telegram WebView не поддерживает запись H.264 в MP4 или VP8/VP9 в WebM.', 'UNSUPPORTED_MP4_AVC')
-    : recordingError;
-  return { start, stop, cancel, release, status, error, unsupportedFormat, dismissUnsupportedFormat, stream, elapsedMs,
+  const stopTimedOut = recordingError === STOP_TIMED_OUT;
+  const error = typeof recordingError === 'string' ? recordingError : stopTimedOut
+    ? withErrorCode(STOP_TIMEOUT_MESSAGE, 'RECORDER_STOP_TIMEOUT')
+    : withErrorCode('Этот Telegram WebView не поддерживает запись H.264 в MP4 или VP8/VP9 в WebM.', 'UNSUPPORTED_MP4_AVC');
+  return { start, stop, cancel, release, status, error, stopTimedOut, unsupportedFormat, dismissUnsupportedFormat, stream, elapsedMs,
     progress: Math.min(1, elapsedMs / maxDurationMs),
     hasStream: camera.hasStream };
 }
