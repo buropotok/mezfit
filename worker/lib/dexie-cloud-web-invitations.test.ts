@@ -1,5 +1,6 @@
 import { expect, it, vi } from 'vitest';
 import roleConfig from '../../cloud/roles.json';
+import { relationshipRealmId } from '../../shared/relationship-id';
 import { handleWebInvitation, WEB_INVITE_REALM } from './dexie-cloud-web-invitations';
 
 const coach = { userId: '5000000000000001', login: 'coach', role: 'coach' } as const;
@@ -124,4 +125,31 @@ it('checks the intended signed-in account, role, revocation ownership and expiry
   await expect(cloud.accept(token, otherClient))
     .resolves.toMatchObject({ status: 410, body: { error: 'WEB_INVITE_REVOKED' } });
   expect(cloud.members.size).toBe(2);
+});
+
+it('uses the existing account IDs for PIN invitations from a Telegram-linked coach', async () => {
+  const cloud = fakeCloud();
+  const linkedCoach: Parameters<typeof handleWebInvitation>[1] = {
+    userId: '101', login: 'linked_coach', role: 'client', roles: ['client', 'coach'],
+  };
+  const linkedClient = { userId: '202', login: 'linked_client', role: 'client' } as const;
+  const input = { action: 'create', coachName: 'Анна' };
+
+  await expect(handleWebInvitation(input, linkedClient, env, cloud.fetchImpl))
+    .resolves.toEqual({ status: 403, body: { error: 'WEB_INVITE_ROLE_REQUIRED' } });
+  expect(cloud.fetchImpl).not.toHaveBeenCalled();
+
+  const { status, body: { token } } = await handleWebInvitation(input, linkedCoach, env, cloud.fetchImpl);
+  expect(status).toBe(201);
+  await expect(handleWebInvitation({ action: 'preview', token }, null, env, cloud.fetchImpl))
+    .resolves.toEqual({ status: 200, body: { coachName: 'Анна' } });
+  await expect(cloud.accept(token, linkedClient)).resolves.toEqual({
+    status: 200, body: { realmId: await relationshipRealmId('101', '202') },
+  });
+  expect([...cloud.members.values()]).toEqual(expect.arrayContaining([
+    expect.objectContaining({ userId: 'tg:101', roles: ['coach'] }),
+    expect.objectContaining({ userId: 'tg:202', roles: ['client'] }),
+  ]));
+  await expect(handleWebInvitation({ action: 'revoke', token }, linkedCoach, env, cloud.fetchImpl))
+    .resolves.toEqual({ status: 200, body: { revoked: true } });
 });

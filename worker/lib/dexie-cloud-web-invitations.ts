@@ -1,4 +1,5 @@
 import cloudConfig from '../../dexie-cloud.json';
+import { internalUserIdFromCloudId } from '../../shared/approved-relationship';
 import {
   CloudMembershipError,
   cloudMembershipAdminToken,
@@ -11,7 +12,7 @@ const TABLE = '/all/webInvitations';
 const TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 
-type Actor = { userId: string; role: 'coach' | 'client'; login: string };
+type Actor = { userId: string; role: 'coach' | 'client'; login: string; roles?: ('coach' | 'client')[] };
 type Invite = {
   id: string;
   realmId: typeof WEB_INVITE_REALM;
@@ -31,11 +32,6 @@ function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-function passwordId(value: unknown): value is string {
-  return typeof value === 'string' && /^[1-9]\d{15}$/.test(value)
-    && Number.isSafeInteger(Number(value)) && Number(value) >= 2 ** 52;
-}
-
 function displayName(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0 && value.length <= 120
     && value.trim() === value && !/[\p{Cc}\p{Bidi_Control}]/u.test(value);
@@ -43,7 +39,8 @@ function displayName(value: unknown): value is string {
 
 function readInvite(value: unknown, id: string): Invite {
   if (!record(value) || value.id !== id || value.realmId !== WEB_INVITE_REALM
-    || value.owner !== null || !passwordId(value.coachId) || !displayName(value.coachName)
+    || value.owner !== null || typeof value.coachId !== 'string'
+    || internalUserIdFromCloudId('tg:' + value.coachId) === null || !displayName(value.coachName)
     || typeof value.expiresAt !== 'number' || !Number.isSafeInteger(value.expiresAt)
     || typeof value.revoked !== 'boolean') {
     throw new Error('Invalid invitation record');
@@ -74,7 +71,10 @@ export async function handleWebInvitation(
   }
   if (action !== 'preview') {
     if (!actor) return error(401, 'WEB_INVITE_SIGN_IN_REQUIRED');
-    if (actor.role !== (action === 'accept' ? 'client' : 'coach')) {
+    const permitted = action === 'accept'
+      ? actor.role === 'client'
+      : actor.role === 'coach' || actor.roles?.includes('coach');
+    if (!permitted) {
       return error(403, 'WEB_INVITE_ROLE_REQUIRED');
     }
     // Compare intent with the verified cookie. The request never supplies the acting identity.
