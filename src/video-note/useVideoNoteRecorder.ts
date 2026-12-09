@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { withErrorCode } from '../../shared/app-error-codes';
 import { useVideoNoteCameraSession, type VideoNoteFacingMode } from './useVideoNoteCameraSession';
 
-import { recordingOptionsCandidates, VIDEO_RECORDING_PROFILES, type VideoRecordingProfile } from './video-recording-profile';
+import { recordingOptionsCandidates, usesSensorCameraDimensions, VIDEO_RECORDING_PROFILES, type VideoRecordingProfile } from './video-recording-profile';
 import { hasCameraFrame, matchesCameraOrientation, waitForCameraFrame } from './camera-orientation';
 import { getVideoRecordingFormatPreference } from './video-recording-format-preference';
 import { reportVideoRecordingFailure } from './video-recording-diagnostics';
@@ -209,6 +209,8 @@ export function useVideoNoteRecorder(onRecorded?: (clip: VideoNoteRecording) => 
     updateStatus('requesting');
     const started = performance.now();
     const ordinary = profile !== 'circle';
+    // iOS can hand off a single final file without periodic flushes during recording.
+    const singleFileRecording = ordinary && usesSensorCameraDimensions();
     const recordExistingPreview = ordinary && !permissionOnly && cameraOptions?.recordExistingPreview === true;
     const requireFacing = cameraOptions?.requireFacing ?? false;
     const previewAbort = ordinary ? new AbortController() : null;
@@ -362,7 +364,8 @@ export function useVideoNoteRecorder(onRecorded?: (clip: VideoNoteRecording) => 
         let candidateRecorder: MediaRecorder | null = null;
         try {
           candidateRecorder = new MediaRecorder(source, attempt);
-          candidateRecorder.start(1000);
+          if (singleFileRecording) candidateRecorder.start();
+          else candidateRecorder.start(1000);
           recorder = candidateRecorder;
           chosen = attempt;
           break;
@@ -408,9 +411,6 @@ export function useVideoNoteRecorder(onRecorded?: (clip: VideoNoteRecording) => 
           attemptedFormat: failedMp4 ? 'mp4-start-failed' : 'mp4-not-supported',
         });
       }
-      activeRecorder.ondataavailable = event => {
-        if (recorderRef.current === activeRecorder && event.data.size > 0) chunks.push(event.data);
-      };
       activeRecorder.onerror = () => {
         if (recorderRef.current !== activeRecorder) return;
         failedMimeTypesRef.current.add(options.mimeType ?? '');
@@ -523,6 +523,14 @@ export function useVideoNoteRecorder(onRecorded?: (clip: VideoNoteRecording) => 
           resolveStopRef.current = null;
         };
         void finish();
+      };
+      activeRecorder.ondataavailable = event => {
+        if (recorderRef.current !== activeRecorder || event.data.size === 0) return;
+        chunks.push(event.data);
+        // With no timeslice or requestData(), the blob delivered after stop() is the whole recording.
+        if (singleFileRecording && activeRecorder.state === 'inactive' && statusRef.current === 'processing') {
+          finishRecording(false);
+        }
       };
       activeRecorder.onstop = () => finishRecording(false);
       onStopTimeoutRef.current = () => {
