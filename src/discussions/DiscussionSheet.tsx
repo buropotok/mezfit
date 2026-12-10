@@ -27,6 +27,7 @@ import { directMediaUrl } from '../media/directMediaUpload';
 import { DiscussionMedia, type DiscussionMediaSource } from './DiscussionMedia';
 import { DiscussionOutgoingMedia } from './DiscussionOutgoingMedia';
 import { useDiscussionMedia } from './useDiscussionMedia';
+import { usesSensorCameraDimensions } from '../video-note/video-recording-profile';
 import { useDiscussionVoice } from './useDiscussionVoice';
 import { useDiscussionVideoNote } from './useDiscussionVideoNote';
 import { DiscussionVideoNote, DiscussionVideoNoteCapture } from './DiscussionVideoNote';
@@ -155,8 +156,10 @@ function OpenDiscussion({ repository, threadId, anchor, focusMessageId, onClose,
     const file = takeRecordedVideo?.();
     if (file) sendRecordedVideo(file);
   }, [takeRecordedVideo, supportsMedia, draft.ready, state.title, state.error, contextUnavailable, readOnly]);
-  const voice = useDiscussionVoice(media.chooseVoice, () => discardVoice());
-  const videoNote = useDiscussionVideoNote(media.sendVideoNote, () => discardVoice());
+  // In the iOS web app, release the media source between chat recordings.
+  const freshCapture = browserMedia && usesSensorCameraDimensions();
+  const voice = useDiscussionVoice(media.chooseVoice, () => discardVoice(), freshCapture);
+  const videoNote = useDiscussionVideoNote(media.sendVideoNote, () => discardVoice(), freshCapture);
   const showWebViewUpdate = shouldShowWebViewUpdate(videoNote.unsupportedFormat);
   const [videoPlaybackHost, setVideoPlaybackHost] = useState<HTMLDivElement | null>(null);
   const [videoReviewHost, setVideoReviewHost] = useState<HTMLDivElement | null>(null);
@@ -932,7 +935,7 @@ function OpenDiscussion({ repository, threadId, anchor, focusMessageId, onClose,
         </div>
       </div>}
     </DiscussionMediaStage>}
-    {!readOnly && cameraOpen && <DiscussionVideoRecorder onCancel={() => setCameraOpen(false)}
+    {!readOnly && cameraOpen && <DiscussionVideoRecorder freshCapture={freshCapture} onCancel={() => setCameraOpen(false)}
       onTrimFallback={setAttachmentSaveNotice}
       onGallery={() => {
         setCameraOpen(false);
