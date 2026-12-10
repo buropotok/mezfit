@@ -23,6 +23,7 @@ const switchWithGallery: CSSProperties = {
 const recordIconSize = { width: 28, height: 28 };
 
 interface Props {
+  freshCapture?: boolean;
   onCancel: () => void;
   onGallery?: () => void;
   onUse: (file: File) => void;
@@ -36,12 +37,12 @@ function phoneVideoProfile(): 'portrait' | 'landscape' {
     ? 'portrait' : 'landscape';
 }
 
-export function DiscussionVideoRecorder({ onCancel, onGallery, onUse, onTrimFallback }: Props) {
+export function DiscussionVideoRecorder({ freshCapture, onCancel, onGallery, onUse, onTrimFallback }: Props) {
   const [profile] = useState(phoneVideoProfile);
   const [selectedFacing, setSelectedFacing] = useState<VideoNoteFacingMode | null>(null);
   const [clip, setClip] = useState<VideoNoteRecording | null>(null);
   const cameraPreview = useRef<HTMLVideoElement>(null);
-  const { start, stop, stream, status, error, elapsedMs, unsupportedFormat, dismissUnsupportedFormat } = useVideoNoteRecorder(setClip, profile, true);
+  const { start, stop, stream, status, error, elapsedMs, unsupportedFormat, dismissUnsupportedFormat } = useVideoNoteRecorder(setClip, profile, true, freshCapture);
   const showWebViewUpdate = shouldShowWebViewUpdate(unsupportedFormat);
   const delayTrigger = useRef<HTMLElement>(null);
   const [delayOpen, setDelayOpen] = useState(false);
