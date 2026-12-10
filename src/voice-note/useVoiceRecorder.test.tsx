@@ -182,3 +182,19 @@ describe('useVoiceRecorder', () => {
     expect(media.track.stop).toHaveBeenCalledOnce();
   });
 });
+
+it('opens and closes a fresh microphone stream for each browser recording', async () => {
+  const first = fakeAudioStream();
+  const second = fakeAudioStream();
+  getUserMedia.mockResolvedValueOnce(first.stream).mockResolvedValueOnce(second.stream);
+  const { result } = renderHook(() => useVoiceRecorder({ session: true, freshCapture: true }));
+
+  for (const media of [first, second]) {
+    await act(async () => { expect(await result.current.start()).toBe(true); });
+    expect(media.track.stop).not.toHaveBeenCalled();
+    await act(async () => { await expect(result.current.stop()).resolves.toMatchObject({ mimeType: 'audio/webm' }); });
+    expect(media.track.stop).toHaveBeenCalledOnce();
+    expect(result.current.status).toBe('idle');
+  }
+  expect(getUserMedia).toHaveBeenCalledTimes(2);
+});
