@@ -3,7 +3,9 @@ import { useVideoNoteRecorder, type VideoNoteRecording } from '../video-note/use
 import { useRecordingGesture } from './useRecordingGesture';
 
 /** Chat owns gestures and delivery intent; the existing engine owns the recording. */
-export function useDiscussionVideoNote(onRecorded: (clip: VideoNoteRecording, preview?: boolean) => void, onCancelGesture?: () => void) {
+export function useDiscussionVideoNote(
+  onRecorded: (clip: VideoNoteRecording, preview?: boolean) => void, onCancelGesture?: () => void, freshCapture = false,
+) {
   const [permissionReady, setPermissionReady] = useState(false);
   const delivery = useRef<'send' | 'preview'>('preview');
   const recorder = useVideoNoteRecorder(clip => {
@@ -12,13 +14,13 @@ export function useDiscussionVideoNote(onRecorded: (clip: VideoNoteRecording, pr
     delivery.current = 'preview';
     if (intent === 'send') onRecorded(clip);
     else onRecorded(clip, true);
-  }, 'circle', true);
+  }, 'circle', true, freshCapture);
   const gesture = useRecordingGesture({ status: recorder.status, onCancelGesture,
     onLock: () => { delivery.current = 'preview'; },
     start: async () => {
       delivery.current = 'preview';
       // A live grant from ordinary video or another facing mode is already sufficient.
-      const permissionOnly = !recorder.hasStream('user', true);
+      const permissionOnly = !freshCapture && !recorder.hasStream('user', true);
       setPermissionReady(false);
       const started = await recorder.start('user', permissionOnly);
       if (recorder.hasStream('user') && permissionOnly) setPermissionReady(true);
