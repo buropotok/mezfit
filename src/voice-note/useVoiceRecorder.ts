@@ -44,8 +44,8 @@ function audioContextConstructor(): typeof AudioContext | undefined {
  * It never uploads recorded media or starts capture at import/mount time.
  * Only allowlisted best-effort technical failure codes are reported.
  */
-export function useVoiceRecorder({ session = false, onSample }: {
-  session?: boolean; onSample?: (level: number) => void;
+export function useVoiceRecorder({ session = false, freshCapture = false, onSample }: {
+  session?: boolean; freshCapture?: boolean; onSample?: (level: number) => void;
 } = {}) {
   const onSampleRef = useRef(onSample);
   onSampleRef.current = onSample;
@@ -173,7 +173,7 @@ export function useVoiceRecorder({ session = false, onSample }: {
           audio: { echoCancellation: true, noiseSuppression: true },
           video: false,
         };
-        stream = session ? await acquireSessionMicrophone(constraints)
+        stream = session && !freshCapture ? await acquireSessionMicrophone(constraints)
           : await navigator.mediaDevices.getUserMedia(constraints);
       } catch (cause) {
         if (mountedRef.current && epoch === epochRef.current) {
@@ -215,7 +215,7 @@ export function useVoiceRecorder({ session = false, onSample }: {
         if (recorderRef.current !== recorder || epoch !== epochRef.current) return;
         recorderRef.current = null;
         stopSampling();
-        if (session) {
+        if (session || freshCapture) {
           recordingStream.getTracks().forEach(track => track.stop());
           streamRef.current = null;
         }
@@ -248,14 +248,14 @@ export function useVoiceRecorder({ session = false, onSample }: {
       return true;
     } catch {
       recorderRef.current = null;
-      if (session) release();
+      if (session || freshCapture) release();
       else stopSampling();
       setError(withErrorCode('Не удалось запустить запись на этом устройстве.', APP_ERROR_CODES.VOICE_RECORD_START_FAILED));
       reportVideoRecordingFailure(APP_ERROR_CODES.VOICE_RECORD_START_FAILED, 'voice');
       updateStatus('error');
       return false;
     }
-  }, [decodeFallback, release, sampleAudio, session, stopSampling, updateStatus]);
+  }, [decodeFallback, freshCapture, release, sampleAudio, session, stopSampling, updateStatus]);
 
   const stop = useCallback((): Promise<VoiceRecording | null> => {
     const recorder = recorderRef.current;
