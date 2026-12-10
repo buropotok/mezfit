@@ -10,6 +10,8 @@ import { discussionAnchorKey } from '../../shared/discussion-anchor';
 import type { LiquidPopoverItem } from '../ui/LiquidPopover';
 import { DiscussionSheet } from './DiscussionSheet';
 import { DiscussionVideoRecorder } from './DiscussionVideoRecorder';
+import { DiscussionSystemVideoInput } from './DiscussionSystemVideoInput';
+import { usesSensorCameraDimensions } from '../video-note/video-recording-profile';
 import { MezfitBottomSheet } from '../ui/konsta-mezfit/BottomSheet';
 import { MezfitPopover } from '../ui/konsta-mezfit/Popover';
 import { IconButton, Text } from '../ui/primitives';
@@ -101,6 +103,8 @@ export function useEntityDiscussions(target: EntityDiscussionTarget | null,
   }, [draftPromptOpen, options?.draftGuard?.kind, onNavigationContextChange, sourceNavigation, closeDraftPrompt]);
   const canOpen = Boolean(enabled && cloud && target && onNavigationContextChange);
   const sessionMedia = discussionMediaAvailableForSession(cloud?.browserSession);
+  const systemVideoCapture = Boolean(cloud?.browserSession && sessionMedia) && usesSensorCameraDimensions();
+  const systemVideoPicker = useRef<HTMLInputElement>(null);
   const canRecordVideo = canOpen && sessionMedia && Boolean(repository?.supportsMedia);
   const openTarget: OpenEntityDiscussion = (nextTarget, action) => {
     if (action === 'record-video'
@@ -127,6 +131,7 @@ export function useEntityDiscussions(target: EntityDiscussionTarget | null,
       && person.relationshipId === activeTarget?.scope.realmId)?.displayName ?? 'Участник обсуждения' });
   const threadId = thread?.opened === current ? thread?.id : null;
   const confirmVideo = (recording: OpenedEntity, file: File) => {
+    if (options?.isTargetAvailable?.(recording.target) === false) { close(); return; }
     let pendingVideo: File | undefined = file;
     const takeRecordedVideo = () => {
       const video = pendingVideo;
@@ -136,10 +141,15 @@ export function useEntityDiscussions(target: EntityDiscussionTarget | null,
     setOpened(previous => previous === recording ? { ...previous, recording: false, takeRecordedVideo } : previous);
   };
   const content = current && onNavigationContextChange ? current.recording
-    ? <DiscussionVideoRecorder onCancel={close} onUse={file => {
-      if (options?.isTargetAvailable?.(current.target) === false) close();
-      else confirmVideo(current, file);
-    }} /> : repository
+    ? systemVideoCapture
+      ? <MezfitBottomSheet opened label="Запись видео" lazyMount><div className="entity-discussions">
+        <header className="entity-discussions__header"><Text variant="headline">Запись видео</Text>
+          <IconButton icon="x" label="Отменить запись" onClick={close} /></header>
+        <Button rounded onClick={() => systemVideoPicker.current?.click()}>Открыть камеру</Button>
+        <DiscussionSystemVideoInput inputRef={systemVideoPicker} onFile={file => confirmVideo(current, file)} />
+      </div></MezfitBottomSheet>
+      : <DiscussionVideoRecorder onCancel={close} onUse={file => confirmVideo(current, file)} />
+    : repository
     ? <DiscussionSheet opened repository={repository} threadId={threadId ?? ''} anchor={current.target.anchor}
       opening={threadId ? undefined : { error, retry: () => setRetry(value => value + 1) }}
       onClose={close} onBack={close} resolveAuthor={resolveAuthor}

@@ -9,10 +9,11 @@ import { discussionAnchorKey } from '../../shared/discussion-anchor';
 import { WorkoutSessionCard } from '../workout/WorkoutSessionCard';
 import type { ActiveWorkoutSession } from '../workout/workoutSessionTypes';
 
-const probe = vi.hoisted(() => ({ actor: 'tg:11', ensure: vi.fn(), navigations: [] as Array<NavigationContext | null> }));
+const probe = vi.hoisted(() => ({ actor: 'tg:11', browser: false,
+  ensure: vi.fn(), navigations: [] as Array<NavigationContext | null> }));
 const take = new File(['video'], 'Видео.mp4', { type: 'video/mp4' });
 vi.mock('../data/cloud/CloudConnectionsProvider', () => ({ useCloudConnections: () => ({
-  db: database, actorUserId: probe.actor, clients: [], coaches: [],
+  db: database, actorUserId: probe.actor, browserSession: probe.browser, clients: [], coaches: [],
 }) }));
 const database = {};
 vi.mock('../data/cloud/discussions', async original => ({
@@ -55,6 +56,7 @@ vi.mock('../ui', async original => ({ ...await original<typeof import('../ui')>(
   </>,
 }));
 afterEach(() => { cleanup(); vi.clearAllMocks(); probe.navigations.splice(0); });
+afterEach(() => { probe.browser = false; vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 const scope = { realmId: 'pair', coachClientId: 'pair' };
 const root = { kind: 'session' as const, id: 'execution' };
 const exerciseAnchor = (id: string): DiscussionAnchor => ({ kind: 'exercise', workout: root, exercise: { kind: 'execution', id } });
@@ -153,6 +155,27 @@ describe('COMM-07 completed execution entries', () => {
     expect(probe.ensure).toHaveBeenCalledExactlyOnceWith(setAnchor('exercise-a', 'exercise-a-set-1'), 'Жим · Подход 2');
   });
 
+  it('uses the system camera on iPhone and hands the confirmed file to the exact set chat', async () => {
+    probe.browser = true;
+    vi.stubEnv('VITE_DISCUSSION_BROWSER_MEDIA_ENABLED', 'true');
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (iPhone)');
+    const click = vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(() => {});
+    mount();
+    fireEvent.click(screen.getAllByRole('button', { name: 'Развернуть упражнение' })[0]);
+    fireEvent.click(screen.getByRole('button', { name: 'Меню подхода 2' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Видео' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Открыть камеру' }));
+
+    expect(click).toHaveBeenCalledOnce();
+    const picker = click.mock.instances[0];
+    if (!(picker instanceof HTMLInputElement)) throw new Error('Expected a file input');
+    expect(picker.getAttribute('capture')).toBe('environment');
+    expect(probe.ensure).not.toHaveBeenCalled();
+    fireEvent.change(picker, { target: { files: [take] } });
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Получить подтверждённое видео' }));
+    expect(probe.ensure).toHaveBeenCalledExactlyOnceWith(setAnchor('exercise-a', 'exercise-a-set-1'), 'Жим · Подход 2');
+  });
 
   it('opens workout and exact set discussion from new direct icons without using the menus', async () => {
     probe.actor = 'tg:11';

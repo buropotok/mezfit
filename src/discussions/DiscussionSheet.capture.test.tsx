@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { webcrypto } from 'node:crypto';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { KonstaProvider } from 'konsta/react';
 import type { ComponentProps } from 'react';
@@ -8,6 +9,11 @@ import type { DiscussionVideoRecorder } from './DiscussionVideoRecorder';
 import { anchor, fixture, thread } from './discussion-fixture.test-support';
 import { inspectDiscussionMedia } from './discussion-media-file';
 
+const session = vi.hoisted(() => ({ browser: false }));
+vi.mock('../data/cloud/CloudConnectionsProvider', async original => ({
+  ...await original<typeof import('../data/cloud/CloudConnectionsProvider')>(),
+  useCloudConnections: () => session.browser ? { browserSession: true } : null,
+}));
 vi.mock('./discussion-media-file', () => ({ inspectDiscussionMedia: vi.fn() }));
 vi.mock('./DiscussionVideoRecorder', () => ({
   DiscussionVideoRecorder: ({ onCancel, onUse }: ComponentProps<typeof DiscussionVideoRecorder>) =>
@@ -26,6 +32,7 @@ beforeEach(() => {
   });
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.clearAllMocks(); });
+afterEach(() => { session.browser = false; vi.unstubAllEnvs(); });
 
 async function openAttachmentMenu() {
   const port = { ...fixture().port, supportsMedia: true };
@@ -80,5 +87,39 @@ it('passes a confirmed take through ordinary video attachment preparation withou
     expect.objectContaining({ name: 'Видео.mp4', type: 'video/mp4', size: 5 }), expect.any(AbortSignal),
   );
   expect(screen.getByRole('button', { name: 'Отправить' })).toBeTruthy();
+  expect(port.send).not.toHaveBeenCalled();
+});
+
+it('opens the iPhone system camera and previews the selected MOV without sending', async () => {
+  session.browser = true;
+  vi.stubEnv('VITE_DISCUSSION_BROWSER_MEDIA_ENABLED', 'true');
+  vi.stubEnv('VITE_DISCUSSION_VIDEO_VARIANTS_ENABLED', 'false');
+  vi.stubGlobal('crypto', webcrypto);
+  vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (iPhone)');
+  const click = vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(() => {});
+  const file = new File(['video'], 'IMG_0001.MOV', { type: 'video/quicktime' });
+  vi.mocked(inspectDiscussionMedia).mockResolvedValueOnce({
+    file,
+    metadata: {
+      id: 'ios-video', storageKey: 'mvp-media/' + 'a'.repeat(64), mediaType: 'video',
+      mimeType: file.type, sizeBytes: file.size, fileName: file.name, durationSeconds: 2, uploadState: 'uploading',
+    },
+  });
+
+  const { port } = await openAttachmentMenu();
+  expect(screen.getByRole('menuitem', { name: 'Из галереи' })).toBeTruthy();
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Видео' }));
+  expect(screen.queryByRole('region', { name: 'Запись видео' })).toBeNull();
+  expect(click).toHaveBeenCalledOnce();
+  const picker = click.mock.instances[0];
+  if (!(picker instanceof HTMLInputElement)) throw new Error('Expected a file input');
+  expect(picker.accept).toBe('video/*');
+  expect(picker.getAttribute('capture')).toBe('environment');
+  fireEvent.change(picker, { target: { files: [] } });
+  expect(inspectDiscussionMedia).not.toHaveBeenCalled();
+  fireEvent.change(picker, { target: { files: [file] } });
+
+  await screen.findByRole('region', { name: 'Предпросмотр вложения' });
+  expect(inspectDiscussionMedia).toHaveBeenCalledExactlyOnceWith(file, expect.any(AbortSignal));
   expect(port.send).not.toHaveBeenCalled();
 });
