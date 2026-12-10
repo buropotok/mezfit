@@ -59,11 +59,13 @@ function cameraError(error: unknown): string {
  * useVideoNoteCameraSession; this hook owns MediaRecorder and recorded bytes.
  * No recording, permission request, upload or publication occurs on mount.
  */
-export function useVideoNoteRecorder(onRecorded?: (clip: VideoNoteRecording) => void, profile: VideoRecordingProfile = 'circle', session = false) {
+export function useVideoNoteRecorder(
+  onRecorded?: (clip: VideoNoteRecording) => void, profile: VideoRecordingProfile = 'circle', session = false, freshCapture = false,
+) {
   const maxDurationMs = VIDEO_RECORDING_PROFILES[profile].maxDurationMs;
   const onRecordedRef = useRef(onRecorded);
   onRecordedRef.current = onRecorded;
-  const camera = useVideoNoteCameraSession(profile, session);
+  const camera = useVideoNoteCameraSession(profile, session && !freshCapture);
   const { acquire, liveStream, prepare, release: releaseCamera, discard: discardCamera } = camera;
   const [status, setStatus] = useState<VideoNoteRecorderStatus>('idle');
   const [recordingError, setError] = useState<string | typeof UNSUPPORTED_AVC>('');
@@ -116,13 +118,9 @@ export function useVideoNoteRecorder(onRecorded?: (clip: VideoNoteRecording) => 
   const cancel = useCallback(() => {
     epochRef.current += 1;
     readyPreviewRef.current = null;
-    if (previewAbortRef.current) {
-      previewAbortRef.current.abort();
-      previewAbortRef.current = null;
-      // Never park a camera while acquisition or applyConstraints still owns it.
-      discardCamera();
-      if (mountedRef.current) setStream(null);
-    }
+    const previewAbort = previewAbortRef.current;
+    previewAbortRef.current = null;
+    previewAbort?.abort();
     clearTimers();
     const input = validationInputRef.current;
     validationInputRef.current = null;
@@ -140,16 +138,21 @@ export function useVideoNoteRecorder(onRecorded?: (clip: VideoNoteRecording) => 
     }
     recordingStreamRef.current?.getTracks().forEach(track => { track.enabled = false; });
     recordingStreamRef.current = null;
+    // Never park a camera while acquisition or applyConstraints still owns it.
+    if (freshCapture || previewAbort) {
+      discardCamera();
+      if (mountedRef.current) setStream(null);
+    }
     resolveStopRef.current?.(null);
     resolveStopRef.current = null;
     updateStatus('idle');
-  }, [clearTimers, discardCamera, updateStatus]);
+  }, [clearTimers, discardCamera, freshCapture, updateStatus]);
 
   const release = useCallback(() => {
     cancel();
-    releaseCamera();
+    if (!freshCapture) releaseCamera();
     if (mountedRef.current) { setStream(null); setError(''); }
-  }, [cancel, releaseCamera]);
+  }, [cancel, freshCapture, releaseCamera]);
 
   const failProcessing = useCallback((
     code: VideoRecordingErrorCode, message: string, extra?: VideoRecordingDiagnostic['device'],
@@ -252,6 +255,9 @@ export function useVideoNoteRecorder(onRecorded?: (clip: VideoNoteRecording) => 
     }
     cameraSettingsRef.current = source.getVideoTracks()[0]?.getSettings?.() ?? {};
     setStream(source);
+    if (freshCapture && permissionOnly) {
+      source.getAudioTracks().forEach(track => { track.enabled = false; });
+    }
     const video = cameraOptions?.video;
     if (permissionOnly && !video) {
       source.getTracks().forEach(track => { track.enabled = ordinary && track.kind === 'video'; });
@@ -434,6 +440,11 @@ export function useVideoNoteRecorder(onRecorded?: (clip: VideoNoteRecording) => 
         clearTimers();
         recordingStreamRef.current?.getTracks().forEach(track => { track.enabled = false; });
         recordingStreamRef.current = null;
+        if (freshCapture) {
+          readyPreviewRef.current = null;
+          discardCamera();
+          setStream(null);
+        }
         const recorderMimeType = activeRecorder.mimeType || chunks[0]?.type || '';
         const reportedTypes = [activeRecorder.mimeType, chunks[0]?.type].filter(Boolean);
         const isWebm = options.mimeType?.startsWith('video/webm') ?? false;
@@ -559,7 +570,7 @@ export function useVideoNoteRecorder(onRecorded?: (clip: VideoNoteRecording) => 
       updateStatus('error');
       return false;
     }
-  }, [acquire, clearTimers, discardCamera, failProcessing, liveStream, maxDurationMs, prepare, profile, release, reportFailure, stop, updateStatus]);
+  }, [acquire, clearTimers, discardCamera, failProcessing, freshCapture, liveStream, maxDurationMs, prepare, profile, release, reportFailure, stop, updateStatus]);
 
   useEffect(() => {
     mountedRef.current = true;
