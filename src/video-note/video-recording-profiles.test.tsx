@@ -281,3 +281,28 @@ it('completes repeated iPhone recordings as soon as the final file arrives witho
     userAgent.mockRestore();
   }
 });
+
+it('releases the previous camera and microphone before previewing the next browser take', async () => {
+  const first = camera();
+  const second = camera();
+  const recorded = vi.fn();
+  const { result } = renderHook(() => useVideoNoteRecorder(recorded, 'portrait', true, true));
+
+  for (const media of [first, second]) {
+    const source = { getTracks: () => [media.video, media.audio], getVideoTracks: () => [media.video],
+      getAudioTracks: () => [media.audio] };
+    getUserMedia.mockResolvedValueOnce(source);
+    await act(async () => { await result.current.start('user', true); });
+    expect(result.current.stream).toBe(source);
+    expect(media.audio).toHaveProperty('enabled', false);
+    const video = attachedPreview(result.current.stream, 720, 1280);
+    await act(async () => { expect(await result.current.start('user', false, { video, profile: 'portrait' })).toBe(true); });
+    expect(media.video.stop).not.toHaveBeenCalled();
+    await act(async () => { await expect(result.current.stop()).resolves.toMatchObject({ mimeType: 'video/mp4' }); });
+    expect(media.video.stop).toHaveBeenCalledOnce();
+    expect(media.audio.stop).toHaveBeenCalledOnce();
+    expect(result.current.stream).toBeNull();
+  }
+  expect(getUserMedia).toHaveBeenCalledTimes(2);
+  expect(recorded).toHaveBeenCalledTimes(2);
+});
