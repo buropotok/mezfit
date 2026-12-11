@@ -10,8 +10,7 @@ import { discussionAnchorKey } from '../../shared/discussion-anchor';
 import type { LiquidPopoverItem } from '../ui/LiquidPopover';
 import { DiscussionSheet } from './DiscussionSheet';
 import { DiscussionVideoRecorder } from './DiscussionVideoRecorder';
-import { DiscussionSystemVideoInput } from './DiscussionSystemVideoInput';
-import { usesSensorCameraDimensions } from '../video-note/video-recording-profile';
+import { DiscussionSystemVideoInput, usesSystemDiscussionVideoCapture } from './DiscussionSystemVideoInput';
 import { MezfitBottomSheet } from '../ui/konsta-mezfit/BottomSheet';
 import { MezfitPopover } from '../ui/konsta-mezfit/Popover';
 import { IconButton, Text } from '../ui/primitives';
@@ -103,7 +102,7 @@ export function useEntityDiscussions(target: EntityDiscussionTarget | null,
   }, [draftPromptOpen, options?.draftGuard?.kind, onNavigationContextChange, sourceNavigation, closeDraftPrompt]);
   const canOpen = Boolean(enabled && cloud && target && onNavigationContextChange);
   const sessionMedia = discussionMediaAvailableForSession(cloud?.browserSession);
-  const systemVideoCapture = Boolean(cloud?.browserSession && sessionMedia) && usesSensorCameraDimensions();
+  const systemVideoCapture = Boolean(cloud?.browserSession && sessionMedia) && usesSystemDiscussionVideoCapture();
   const systemVideoPicker = useRef<HTMLInputElement>(null);
   const canRecordVideo = canOpen && sessionMedia && Boolean(repository?.supportsMedia);
   const openTarget: OpenEntityDiscussion = (nextTarget, action) => {

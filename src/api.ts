@@ -2,7 +2,8 @@ import { isWebInviteToken, webInviteUrl } from './invite/webInviteUrl';
 import type { DexieCloudOptions } from 'dexie-cloud-addon';
 import type { VideoRecordingDiagnostic } from '../shared/video-recording-diagnostic';
 import { isPasswordUserId, parseBrowserSession, type BrowserSession, type PasswordBrowserIdentity } from './auth/browserSession';
-import { isAndroidAuth, requestAndroidAuth } from './auth/androidAuth';
+import { requestAndroidAuth } from './auth/androidAuth';
+import { isNativeAndroid } from './platform/capacitor';
 import { compressTelegramAvatar } from './media/telegram-avatar-compress';
 import { localizeBundledExerciseName } from './exerciseLocalization';
 import type { SetEntryFactDraft } from './workout/setEntryTypes';
@@ -450,7 +451,7 @@ async function apiRequest<T>(initData: string, path: string, init?: RequestInit)
 }
 
 async function browserAuthRequest(action: 'session' | 'logout', signal?: AbortSignal): Promise<Response> {
-  const response = isAndroidAuth() ? await requestAndroidAuth({ operation: action }, signal) : await fetch(`/auth/${action}`, {
+  const response = isNativeAndroid() ? await requestAndroidAuth({ operation: action }, signal) : await fetch(`/auth/${action}`, {
     method: action === 'session' ? 'GET' : 'POST',
     credentials: 'same-origin',
     cache: 'no-store',
@@ -504,7 +505,7 @@ export async function loginBrowserAccount(
   input: BrowserCredentials, signal: AbortSignal,
   options?: { bindSessionToLogin: boolean },
 ): Promise<PasswordBrowserIdentity> {
-  const android = isAndroidAuth();
+  const android = isNativeAndroid();
   const bindSessionToLogin = android || options?.bindSessionToLogin;
   let response: Response;
   if (android) {
@@ -637,18 +638,26 @@ export interface DiscussionR2SignedGet {
   expiresAt: number;
 }
 
-/** Same-origin browser session. The subject is a consistency check only;
- * the server derives the actual actor from its verified session cookie.
+export type BrowserDiscussionMediaRequest = DiscussionMediaObjectInput & {
+  operation: 'yandex-sign' | 'r2-sign' | 'r2-verify' | 'r2-read';
+  expectedSubject: string;
+};
+
+/** The supplied subject is a consistency check. The server derives the actor
+ * from the verified browser or Android session.
  */
 export async function requestBrowserDiscussionMedia(
-  operation: 'yandex-sign' | 'r2-sign' | 'r2-verify' | 'r2-read',
+  operation: BrowserDiscussionMediaRequest['operation'],
   input: DiscussionMediaObjectInput, expectedSubject: string, signal?: AbortSignal,
 ): Promise<Record<string, unknown>> {
-  const response = await fetch('/api/discussion-media/browser', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ ...input, operation, expectedSubject }), signal,
-    credentials: 'same-origin', cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer',
-  });
+  const body: BrowserDiscussionMediaRequest = { ...input, operation, expectedSubject };
+  const response = isNativeAndroid()
+    ? await requestAndroidAuth({ operation: 'discussionMedia', body }, signal)
+    : await fetch('/api/discussion-media/browser', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body), signal,
+      credentials: 'same-origin', cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer',
+    });
   if (!response.ok) {
     void response.body?.cancel().catch(() => undefined);
     throw new ApiError(response.status, 'Не удалось подтвердить медиаоперацию', 'DISCUSSION_MEDIA_HTTP');
@@ -762,7 +771,7 @@ function isCloudTokenResponse(value: unknown): value is CloudTokenResponse {
 }
 
 function requestBrowserDexieToken(publicKey: string, signal?: AbortSignal): Promise<Response> {
-  if (isAndroidAuth()) return requestAndroidAuth({ operation: 'dexieTokens', body: { public_key: publicKey } }, signal);
+  if (isNativeAndroid()) return requestAndroidAuth({ operation: 'dexieTokens', body: { public_key: publicKey } }, signal);
   return fetch('/api/dexie-cloud/tokens', {
     method: 'POST',
     credentials: 'same-origin',

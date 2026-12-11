@@ -7,6 +7,7 @@ import { DiscussionSheet, type DiscussionSheetProps } from './DiscussionSheet';
 import type { DiscussionVideoRecorder } from './DiscussionVideoRecorder';
 import { anchor, fixture, thread } from './discussion-fixture.test-support';
 import { inspectDiscussionMedia } from './discussion-media-file';
+import * as capacitorPlatform from '../platform/capacitor';
 
 const session = vi.hoisted(() => ({ browser: false }));
 vi.mock('../data/cloud/CloudConnectionsProvider', async original => ({
@@ -104,6 +105,40 @@ it('opens the iPhone system camera and previews the selected MOV without sending
     file,
     metadata: {
       id: 'ios-video', storageKey: 'mvp-media/' + 'a'.repeat(64), mediaType: 'video',
+      mimeType: file.type, sizeBytes: file.size, fileName: file.name, durationSeconds: 2, uploadState: 'uploading',
+    },
+  });
+
+  const { port } = await openAttachmentMenu();
+  expect(screen.getByRole('menuitem', { name: 'Из галереи' })).toBeTruthy();
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Видео' }));
+  expect(screen.queryByRole('region', { name: 'Запись видео' })).toBeNull();
+  expect(click).toHaveBeenCalledOnce();
+  const picker = click.mock.instances[0];
+  if (!(picker instanceof HTMLInputElement)) throw new Error('Expected a file input');
+  expect(picker.accept).toBe('video/*');
+  expect(picker.getAttribute('capture')).toBe('environment');
+  fireEvent.change(picker, { target: { files: [] } });
+  expect(inspectDiscussionMedia).not.toHaveBeenCalled();
+  fireEvent.change(picker, { target: { files: [file] } });
+
+  await screen.findByRole('region', { name: 'Предпросмотр вложения' });
+  expect(inspectDiscussionMedia).toHaveBeenCalledExactlyOnceWith(file, expect.any(AbortSignal));
+  expect(port.send).not.toHaveBeenCalled();
+});
+
+it('opens Android native video capture and previews the take without sending', async () => {
+  session.browser = true;
+  vi.stubEnv('VITE_DISCUSSION_BROWSER_MEDIA_ENABLED', 'true');
+  vi.stubEnv('VITE_DISCUSSION_VIDEO_VARIANTS_ENABLED', 'false');
+  vi.spyOn(capacitorPlatform, 'isNativeAndroid').mockReturnValue(true);
+  vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (Android)');
+  const click = vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(() => {});
+  const file = new File(['video'], 'VID_0001.mp4', { type: 'video/mp4' });
+  vi.mocked(inspectDiscussionMedia).mockResolvedValueOnce({
+    file,
+    metadata: {
+      id: 'android-video', storageKey: 'mvp-media/' + 'a'.repeat(64), mediaType: 'video',
       mimeType: file.type, sizeBytes: file.size, fileName: file.name, durationSeconds: 2, uploadState: 'uploading',
     },
   });

@@ -62,6 +62,9 @@ def main():
     if os.environ.get("VITE_DISCUSSION_BROWSER_MEDIA_ENABLED") == "true":
         expect_contract(opener, "/api/discussion-media/browser", 401,
                         {"error": {"code": "UNAUTHORIZED", "message": "Browser authentication required"}}, post=True)
+        expect_contract(opener, "/api/discussion-media/browser", 401,
+                        {"error": {"code": "UNAUTHORIZED", "message": "Browser authentication required"}},
+                        post=True, android=True)
     elif os.environ.get("BROWSER_MEDIA_ROLLBACK") == "true":
         expect_contract(opener, "/api/discussion-media/browser", 503, {"error": "backend_not_migrated"}, post=True)
 

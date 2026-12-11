@@ -2,7 +2,7 @@ import { ApiError, getBrowserSession, loginBrowserAccount, registerBrowserAccoun
 import { openLiquidEntry } from '../ui/html-entry/liquidEntry';
 import { BROWSER_PIN_ERROR, BROWSER_PIN_MISMATCH, isBrowserPin, normalizeBrowserPin } from './browserPin';
 import type { PasswordBrowserIdentity } from './browserSession';
-import { isAndroidAuth } from './androidAuth';
+import { isNativeAndroid } from '../platform/capacitor';
 
 const REQUEST_TIMEOUT_MS = 15_000;
 
@@ -28,7 +28,7 @@ export function openBrowserEntry(entry: HTMLElement, invitation?: InvitationLogi
   const created = entry.querySelector<HTMLElement>('#browser-entry-created')!;
   const formError = entry.querySelector<HTMLElement>('#browser-entry-form-error')!;
   const origin = entry.querySelector<HTMLImageElement>('.liquid-entry__origin')!;
-  const android = isAndroidAuth();
+  const android = isNativeAndroid();
   toggle.hidden = android;
   let mode: 'login' | 'register' = 'login';
   let active: AbortController | undefined;

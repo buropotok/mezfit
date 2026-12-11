@@ -55,7 +55,7 @@ jobs:
       - run: npm ci
       - run: npm run build
         env:
-          VITE_DISCUSSION_BROWSER_MEDIA_ENABLED: 'false'
+          VITE_DISCUSSION_BROWSER_MEDIA_ENABLED: 'true'
       - name: Sync the local Vite bundle to Android
         run: npm exec --no -- cap sync android
       - name: Assemble debug APK
