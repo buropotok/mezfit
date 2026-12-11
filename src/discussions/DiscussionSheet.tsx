@@ -38,12 +38,14 @@ import { DiscussionAnnotationEditor, type AnnotationExit } from './DiscussionAnn
 import { DiscussionMediaStage } from './DiscussionMediaStage';
 import { DiscussionPhotoPreview } from './DiscussionPhotoPreview';
 import { DiscussionVideoRecorder } from './DiscussionVideoRecorder';
+import { DiscussionSystemVideoInput } from './DiscussionSystemVideoInput';
 import { DiscussionAttachmentSaveDialog, type DiscussionAttachmentSaveTarget } from './DiscussionVideoSaveDialog';
 import { startPressScale } from '../ui/PressScale';
 import { runHapticProbe } from '../telegram';
 import { useRecordingButtonAnimation } from './useRecordingButtonAnimation';
 import { RECORDING_LOCK_DISTANCE } from './useRecordingGesture';
 import { shouldShowWebViewUpdate, VideoWebViewUpdatePopover } from '../video-note/VideoWebViewUpdatePopover';
+import { usesSensorCameraDimensions } from '../video-note/video-recording-profile';
 import { DiscussionMessageText } from './DiscussionMessageText';
 import './discussion-sheet.css';
 
@@ -145,6 +147,7 @@ function OpenDiscussion({ repository, threadId, anchor, focusMessageId, onClose,
   const browserSession = useCloudConnections()?.browserSession;
   const sessionMedia = discussionMediaAvailableForSession(browserSession);
   const browserMedia = Boolean(browserSession && sessionMedia);
+  const systemVideoCapture = browserMedia && usesSensorCameraDimensions();
   const supportsMedia = sessionMedia && repository.supportsMedia;
   const media = useDiscussionMedia(repository, draft, !readOnly && sessionMedia, browserMedia);
   const sendRecordedVideo = useEffectEvent((file: File) => {
@@ -191,6 +194,7 @@ function OpenDiscussion({ repository, threadId, anchor, focusMessageId, onClose,
   const voiceComposer = voiceInProgress || Boolean(voiceDraft) || discardingVoice;
   const gallery = useRef<HTMLInputElement>(null);
   const photoPicker = useRef<HTMLInputElement>(null);
+  const systemVideoPicker = useRef<HTMLInputElement>(null);
   const [attachmentsOpen, setAttachmentsOpen] = useState(false);
   const [attachmentsPresented, setAttachmentsPresented] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(false);
@@ -755,9 +759,17 @@ function OpenDiscussion({ repository, threadId, anchor, focusMessageId, onClose,
       setAttachmentsOpen(false);
       videoNote.release();
       voice.cancel();
-      setCameraOpen(true);
+      if (systemVideoPicker.current) systemVideoPicker.current.click();
+      else setCameraOpen(true);
     } },
   ];
+  if (systemVideoCapture) attachmentItems.push({
+    id: 'gallery', icon: 'photo', label: 'Из галереи', onSelect: () => {
+      if (!canAttachNow.current || pending.current) return;
+      setAttachmentsOpen(false);
+      gallery.current?.click();
+    },
+  });
 
   const videoNoteBottom = composerHeight + contextHeight + 12;
   return <div className="discussion-thread" data-thread-id={threadId} data-focus-message-id={focusMessageId}
@@ -1006,6 +1018,9 @@ function OpenDiscussion({ repository, threadId, anchor, focusMessageId, onClose,
       <input type="file" hidden ref={gallery} accept={DISCUSSION_MEDIA_ACCEPT} onChange={pickAttachment} />
       <input type="file" hidden multiple ref={photoPicker} accept={DISCUSSION_MEDIA_ACCEPT.split(',').filter(type => type.startsWith('image/')).join(',')}
         onChange={pickPhotos} />
+      {systemVideoCapture && <DiscussionSystemVideoInput inputRef={systemVideoPicker} onFile={file => {
+        if (canAttach && !session.snapshot().deletion && !pending.current) void media.choose(file);
+      }} />}
     </>}
     {browserSession && !sessionMedia && <Text variant="caption" tone="muted">Вложения доступны через Telegram.</Text>}
     <div className="discussion-composer" ref={composer} inert={Boolean(viewer || annotation) || cameraOpen || mediaFullscreen} data-previewing={previewing || undefined}>
