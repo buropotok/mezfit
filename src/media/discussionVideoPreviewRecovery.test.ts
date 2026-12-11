@@ -98,6 +98,28 @@ it('keeps the original when the native player can open its first frame', async (
   expect(remux).not.toHaveBeenCalled();
 });
 
+it('requests a muted inline frame when the browser preloads only metadata', async () => {
+  let readyState: number = HTMLMediaElement.HAVE_METADATA;
+  vi.spyOn(HTMLMediaElement.prototype, 'readyState', 'get').mockImplementation(() => readyState);
+  vi.spyOn(HTMLMediaElement.prototype, 'src', 'set').mockImplementation(function (this: HTMLMediaElement) {
+    this.dispatchEvent(new Event('loadedmetadata'));
+  });
+  const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(async function (this: HTMLVideoElement) {
+    expect(this.muted).toBe(true);
+    expect(this.playsInline).toBe(true);
+    readyState = HTMLMediaElement.HAVE_CURRENT_DATA;
+    this.dispatchEvent(new Event('canplay'));
+  });
+  const pause = vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
+
+  const result = await prepareDiscussionVideoPair(source, 'test-actor', new AbortController().signal, vi.fn());
+  expect(result.file).toBe(source);
+  expect(result.thumbnail).toBe(thumbnail);
+  expect(play).toHaveBeenCalledOnce();
+  expect(pause).toHaveBeenCalledOnce();
+  expect(remux).not.toHaveBeenCalled();
+});
+
 it('stops without reopening the video if the user cancels during recovery', async () => {
   mediaLoads('blob:rebuilt');
   const controller = new AbortController();
