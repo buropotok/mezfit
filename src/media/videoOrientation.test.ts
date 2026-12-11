@@ -1,4 +1,3 @@
-// @ts-expect-error Production tsconfig intentionally omits Node globals.
 import { readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
 import { readVideoOrientation, rotatedVideoScale } from './videoOrientation';

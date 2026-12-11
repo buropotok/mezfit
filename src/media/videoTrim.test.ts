@@ -1,4 +1,3 @@
-// @ts-expect-error Vitest runs this test in Node; production tsconfig intentionally omits Node globals.
 import { readFileSync } from 'node:fs';
 import { expect, it, vi } from 'vitest';
 import { BlobSource, EncodedPacketSink, Input, MP4 } from 'mediabunny';

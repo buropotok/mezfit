@@ -1,4 +1,3 @@
-// @ts-expect-error Production tsconfig intentionally omits Node globals.
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { BlobSource, EncodedPacketSink, Input, MP4, WEBM } from 'mediabunny';
