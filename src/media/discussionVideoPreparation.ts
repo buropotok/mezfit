@@ -27,17 +27,44 @@ export function discussionVideoNeedsCompression(width: number, height: number, f
 }
 
 const decodedFrame = (video: HTMLVideoElement, signal: AbortSignal, time?: number) => new Promise<void>((resolve, reject) => {
-  const event = time === undefined ? 'loadeddata' : 'seeked';
+  const firstFrame = time === undefined;
+  const event = firstFrame ? 'loadeddata' : 'seeked';
+  let settled = false;
+  let requestedPlayback = false;
   const clear = () => {
+    settled = true;
     clearTimeout(timer);
     video.removeEventListener(event, ready);
+    if (firstFrame) {
+      video.removeEventListener('loadedmetadata', requestFirstFrame);
+      video.removeEventListener('canplay', ready);
+    }
     video.removeEventListener('error', fail);
     signal.removeEventListener('abort', fail);
+    if (requestedPlayback) video.pause();
   };
-  const ready = () => { clear(); resolve(); };
-  const fail = () => { clear(); reject(preparationError('Устройство не смогло открыть кадр видео. Выберите другой файл.')); };
-  const timer = setTimeout(fail, time === undefined ? 12_000 : 3_000);
+  const ready = () => {
+    if (settled || (firstFrame && video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA)) return;
+    clear();
+    resolve();
+  };
+  const fail = () => {
+    if (settled) return;
+    clear();
+    reject(preparationError('Устройство не смогло открыть кадр видео. Выберите другой файл.'));
+  };
+  const requestFirstFrame = () => {
+    if (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) { ready(); return; }
+    // WebKit can load metadata without preloading a frame. The preview element is muted and inline.
+    requestedPlayback = true;
+    void video.play().then(ready, () => { /* Keep waiting for a frame from native preload. */ });
+  };
+  const timer = setTimeout(fail, firstFrame ? 12_000 : 3_000);
   video.addEventListener(event, ready);
+  if (firstFrame) {
+    video.addEventListener('loadedmetadata', requestFirstFrame, { once: true });
+    video.addEventListener('canplay', ready);
+  }
   video.addEventListener('error', fail);
   signal.addEventListener('abort', fail, { once: true });
   if (signal.aborted) fail();
@@ -210,6 +237,13 @@ async function createDiscussionVideoPreview(source: File, duration: number, note
     }
     if (bounded) return { file, thumbnail: bounded, duration: playbackDuration };
     throw preparationError('Не удалось создать обложку видео. Выберите другой файл.');
+  } catch (reason) {
+    if (!signal.aborted && trace.fields.failureReason === 'VIDEO_PREVIEW_FRAME_FAILED') {
+      trace.fields.mediaErrorCode = String(video.error?.code ?? 0);
+      trace.fields.mediaReadyState = String(video.readyState);
+      trace.fields.mediaNetworkState = String(video.networkState);
+    }
+    throw reason;
   } finally {
     releaseSource();
     canvas.width = canvas.height = 0;
