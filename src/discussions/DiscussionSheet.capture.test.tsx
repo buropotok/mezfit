@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import { webcrypto } from 'node:crypto';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { KonstaProvider } from 'konsta/react';
 import type { ComponentProps } from 'react';
@@ -13,6 +12,10 @@ const session = vi.hoisted(() => ({ browser: false }));
 vi.mock('../data/cloud/CloudConnectionsProvider', async original => ({
   ...await original<typeof import('../data/cloud/CloudConnectionsProvider')>(),
   useCloudConnections: () => session.browser ? { browserSession: true } : null,
+}));
+vi.mock('../../shared/discussion-media-limits', async original => ({
+  ...await original<typeof import('../../shared/discussion-media-limits')>(),
+  discussionMediaSenderPrefix: async () => '0'.repeat(64),
 }));
 vi.mock('./discussion-media-file', () => ({ inspectDiscussionMedia: vi.fn() }));
 vi.mock('./DiscussionVideoRecorder', () => ({
@@ -94,7 +97,6 @@ it('opens the iPhone system camera and previews the selected MOV without sending
   session.browser = true;
   vi.stubEnv('VITE_DISCUSSION_BROWSER_MEDIA_ENABLED', 'true');
   vi.stubEnv('VITE_DISCUSSION_VIDEO_VARIANTS_ENABLED', 'false');
-  vi.stubGlobal('crypto', webcrypto);
   vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (iPhone)');
   const click = vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(() => {});
   const file = new File(['video'], 'IMG_0001.MOV', { type: 'video/quicktime' });
