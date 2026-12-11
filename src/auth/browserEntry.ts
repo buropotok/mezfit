@@ -157,7 +157,7 @@ export function openBrowserEntry(entry: HTMLElement, invitation?: InvitationLogi
 
       const request = new AbortController();
       active = request;
-      const timeout = window.setTimeout(() => request.abort(), REQUEST_TIMEOUT_MS);
+      let timeout = window.setTimeout(() => request.abort(), REQUEST_TIMEOUT_MS);
       updateControls(true);
       submit.textContent = 'Подождите…';
       formError.hidden = true;
@@ -166,26 +166,32 @@ export function openBrowserEntry(entry: HTMLElement, invitation?: InvitationLogi
         if (mode === 'register') {
           if (role !== 'client' && role !== 'coach') return;
           await registerBrowserAccount({ ...credentials, role }, request.signal);
-          if (!request.signal.aborted) {
-            if (invitation) registeredLogin = credentials.login.toLowerCase();
-            roles.querySelector<HTMLInputElement>('input[value="client"]')!.checked = true;
-            setMode('login');
+          if (request.signal.aborted) return;
+          roles.querySelector<HTMLInputElement>('input[value="client"]')!.checked = true;
+          setMode('login');
+          if (!invitation) {
             created.hidden = false;
-          }
-        } else {
-          if (registeredLogin && registeredLogin !== credentials.login.toLowerCase()) {
-            formError.textContent = 'Войдите в созданный аккаунт или вернитесь к приглашению.';
-            formError.hidden = false;
             return;
           }
-          const identity = invitation
-            ? await loginBrowserAccount(credentials, request.signal, { bindSessionToLogin: true })
-            : await loginBrowserAccount(credentials, request.signal);
-          if (!request.signal.aborted) enter(identity);
+
+          registeredLogin = credentials.login.toLowerCase();
+          window.clearTimeout(timeout);
+          timeout = window.setTimeout(() => request.abort(), REQUEST_TIMEOUT_MS);
+          submit.textContent = 'Подождите…';
         }
+        if (registeredLogin && registeredLogin !== credentials.login.toLowerCase()) {
+          formError.textContent = 'Войдите в созданный аккаунт или вернитесь к приглашению.';
+          formError.hidden = false;
+          return;
+        }
+        const identity = invitation
+          ? await loginBrowserAccount(credentials, request.signal, { bindSessionToLogin: true })
+          : await loginBrowserAccount(credentials, request.signal);
+        if (!request.signal.aborted) enter(identity);
       } catch (error) {
         const status = error instanceof ApiError ? error.status : 0;
         if (listeners.signal.aborted) return;
+        if (registeredLogin) created.hidden = false;
         formError.textContent = status === 409 && mode === 'register' ? 'Этот логин уже занят.'
           : status === 409 ? 'Аккаунт изменился. Вернитесь к приглашению.'
           : status === 400 ? 'Проверьте логин и PIN-код.'

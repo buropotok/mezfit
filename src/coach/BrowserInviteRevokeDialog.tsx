@@ -1,7 +1,7 @@
 import { List, ListInput } from 'konsta/react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { revokeBrowserInvitation } from '../api';
-import { webInviteToken } from '../invite/webInviteUrl';
+import { webInviteTokenFromUrl } from '../invite/webInviteUrl';
 import { MezfitDialog, MezfitDialogButton, Text } from '../ui';
 
 export function BrowserInviteRevokeDialog({ onClose }: { onClose: () => void }) {
@@ -18,10 +18,7 @@ export function BrowserInviteRevokeDialog({ onClose }: { onClose: () => void }) 
     if (request.current) return;
     let token: string | null = null;
     try {
-      const link = new URL(url.trim());
-      if (link.origin === 'https://mezfit.online' && !link.username && !link.password) {
-        token = webInviteToken(link);
-      }
+      token = webInviteTokenFromUrl(new URL(url.trim()));
     } catch {
       // The input may still be incomplete.
     }

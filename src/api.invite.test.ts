@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { acceptCurrentInvite, getCurrentInvite } from './api';
+import { acceptCurrentInvite, createBrowserInvitation, getCurrentInvite } from './api';
+import { webInviteTokenFromUrl } from './invite/webInviteUrl';
 
 const fetchMock = vi.fn();
 
@@ -13,6 +14,18 @@ afterEach(() => {
 });
 
 describe('invite API launch context', () => {
+  it('creates a public entry link whose token can be recovered for revocation', async () => {
+    const token = 'a'.repeat(43);
+    fetchMock.mockResolvedValueOnce(Response.json({ token }, { status: 201 }));
+
+    const link = await createBrowserInvitation('Анна');
+    expect(link).toBe('https://mezfit.ru/?invite=' + token);
+    expect(webInviteTokenFromUrl(new URL(link))).toBe(token);
+    expect(webInviteTokenFromUrl(new URL('https://mezfit.online/invite#' + token))).toBe(token);
+    expect(webInviteTokenFromUrl(new URL(link + '&invite=' + token))).toBeNull();
+    expect(webInviteTokenFromUrl(new URL('https://example.test/?invite=' + token))).toBeNull();
+  });
+
   it('forwards the current invite launch parameter when checking an invite', async () => {
     fetchMock.mockResolvedValue(new Response(JSON.stringify({ invite: null }), {
       status: 200,

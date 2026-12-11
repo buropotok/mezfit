@@ -13,10 +13,14 @@ vi.mock('../api', async importOriginal => ({
 
 afterEach(() => {
   document.getElementById('browser-entry')?.remove();
-  vi.clearAllMocks();
+  vi.resetAllMocks();
 });
 
-it('uses the standard HTML form with a client registration and an explicit return to the invitation', async () => {
+const identity = {
+  userId: '5000000000000001', telegramUserId: null, role: 'client', name: 'new_client', login: 'new_client',
+} as const;
+
+function prepareRegistration() {
   const doc = new DOMParser().parseFromString(html, 'text/html');
   const entry = doc.getElementById('browser-entry')!;
   entry.querySelector<HTMLElement>('.liquid-entry__panel')!.hidden = false;
@@ -29,7 +33,6 @@ it('uses the standard HTML form with a client registration and an explicit retur
   const roles = entry.querySelector<HTMLFieldSetElement>('#browser-entry-roles')!;
   const back = entry.querySelector<HTMLButtonElement>('#browser-entry-invite-back')!;
   vi.mocked(registerBrowserAccount).mockResolvedValueOnce(undefined);
-
   const opened = openBrowserEntry(entry, { signal: new AbortController().signal });
   expect(getBrowserSession).not.toHaveBeenCalled();
   toggle.click();
@@ -37,15 +40,53 @@ it('uses the standard HTML form with a client registration and an explicit retur
   login.value = 'new_client';
   pin.value = '0123';
   confirmation.value = '0123';
-  form.dispatchEvent(new Event('submit', { cancelable: true }));
-  await Promise.resolve();
+  const submit = () => form.dispatchEvent(new Event('submit', { cancelable: true }));
+  return { entry, opened, login, pin, confirmation, back, submit };
+}
+
+it('returns the authenticated client to the invitation after one registration submission', async () => {
+  vi.mocked(loginBrowserAccount).mockResolvedValueOnce(identity);
+  const { opened, pin, confirmation, submit } = prepareRegistration();
+  submit();
+  await expect(opened).resolves.toEqual(identity);
   expect(registerBrowserAccount).toHaveBeenCalledWith({
     login: 'new_client', pin: '0123', role: 'client',
   }, expect.any(AbortSignal));
-  expect(loginBrowserAccount).not.toHaveBeenCalled();
+  expect(loginBrowserAccount).toHaveBeenCalledExactlyOnceWith({ login: 'new_client', pin: '0123' },
+    expect.any(AbortSignal), { bindSessionToLogin: true });
+  expect(pin.value).toBe('');
+  expect(confirmation.value).toBe('');
+});
 
+it('lets the client retry a failed automatic login without registering again', async () => {
+  vi.mocked(loginBrowserAccount).mockRejectedValueOnce(new Error('Network failed')).mockResolvedValueOnce(identity);
+  const { entry, opened, login, pin, submit } = prepareRegistration();
+  submit();
+  const created = entry.querySelector<HTMLElement>('#browser-entry-created')!;
+  await vi.waitFor(() => expect(created.hidden).toBe(false));
+  login.value = 'different_client';
+  pin.value = '0123';
+  submit();
+  expect(loginBrowserAccount).toHaveBeenCalledOnce();
+  login.value = 'new_client';
+  submit();
+  await expect(opened).resolves.toEqual(identity);
+  expect(registerBrowserAccount).toHaveBeenCalledOnce();
+  expect(loginBrowserAccount).toHaveBeenCalledTimes(2);
+});
+
+it('cancels the automatic login when the client returns to the invitation', async () => {
+  let loginSignal: AbortSignal | undefined;
+  vi.mocked(loginBrowserAccount).mockImplementationOnce(async (_credentials, signal) => {
+    loginSignal = signal;
+    return new Promise(resolve => signal.addEventListener('abort', () => resolve(identity), { once: true }));
+  });
+  const { entry, opened, pin, confirmation, back, submit } = prepareRegistration();
+  submit();
+  await vi.waitFor(() => expect(loginSignal).toBeDefined());
   back.click();
   await expect(opened).resolves.toBeNull();
+  expect(loginSignal?.aborted).toBe(true);
   expect(pin.value).toBe('');
   expect(confirmation.value).toBe('');
   const reopened = openBrowserEntry(entry, { signal: new AbortController().signal });

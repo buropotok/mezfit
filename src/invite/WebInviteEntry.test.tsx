@@ -1,7 +1,10 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { acceptBrowserInvitation, getBrowserSession, previewBrowserInvitation } from '../api';
+import html from '../../index.html?raw';
+import { acceptBrowserInvitation, getBrowserSession, loginBrowserAccount,
+  previewBrowserInvitation, registerBrowserAccount } from '../api';
+import { openBrowserEntry } from '../auth/browserEntry';
 import { WebInviteEntry } from './WebInviteEntry';
 import { webInviteToken } from './webInviteUrl';
 
@@ -9,7 +12,9 @@ vi.mock('../api', async importOriginal => ({
   ...await importOriginal<typeof import('../api')>(),
   acceptBrowserInvitation: vi.fn(),
   getBrowserSession: vi.fn(),
+  loginBrowserAccount: vi.fn(),
   previewBrowserInvitation: vi.fn(),
+  registerBrowserAccount: vi.fn(),
 }));
 
 const token = 'a'.repeat(43);
@@ -19,7 +24,35 @@ const identity = {
 
 afterEach(() => {
   cleanup();
+  document.getElementById('browser-entry')?.remove();
   vi.resetAllMocks();
+});
+
+it('connects the new client to the coach immediately after registration', async () => {
+  const entry = new DOMParser().parseFromString(html, 'text/html').getElementById('browser-entry')!;
+  entry.querySelector<HTMLElement>('.liquid-entry__panel')!.hidden = false;
+  document.body.appendChild(entry);
+  vi.mocked(previewBrowserInvitation).mockResolvedValue('Анна');
+  vi.mocked(getBrowserSession).mockResolvedValueOnce(null).mockResolvedValueOnce(identity);
+  vi.mocked(registerBrowserAccount).mockResolvedValueOnce(undefined);
+  vi.mocked(loginBrowserAccount).mockResolvedValueOnce(identity);
+  vi.mocked(acceptBrowserInvitation).mockResolvedValue('rlm' + 'a'.repeat(28));
+  const authenticate = vi.fn((signal: AbortSignal) => openBrowserEntry(entry, { signal }));
+  const onAccepted = vi.fn();
+  render(<WebInviteEntry token={token} authenticate={authenticate} onAccepted={onAccepted} onDismiss={vi.fn()} />);
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Подключиться' }));
+  await waitFor(() => expect(authenticate).toHaveBeenCalledOnce());
+  fireEvent.click(entry.querySelector<HTMLButtonElement>('#browser-entry-toggle')!);
+  for (const [field, value] of [['login', 'client'], ['pin', '0123'], ['confirmation', '0123']]) {
+    fireEvent.input(entry.querySelector<HTMLInputElement>('#browser-entry-' + field)!, { target: { value } });
+  }
+  fireEvent.submit(entry.querySelector('form')!);
+
+  await waitFor(() => expect(onAccepted).toHaveBeenCalledExactlyOnceWith(identity));
+  expect(registerBrowserAccount).toHaveBeenCalledExactlyOnceWith({ login: 'client', pin: '0123', role: 'client' },
+    expect.any(AbortSignal));
+  expect(acceptBrowserInvitation).toHaveBeenCalledExactlyOnceWith(token, identity.userId, expect.any(AbortSignal));
 });
 
 it('renders the invitation before checking a password session and accepts after ordinary sign-in', async () => {
