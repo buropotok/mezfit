@@ -7,9 +7,7 @@ import { LiquidGlassFloatingActionSlot, LiquidGlassIconOnly, type LiquidGlassIco
 
 // Vitest skips CSS processing (including raw CSS); read the real stylesheet in Node.
 vi.mock('./avatar.css?inline', async () => {
-  // @ts-expect-error Test-only Node import; production tsconfig intentionally omits Node types.
   const { readFile } = await import('node:fs/promises');
-  // @ts-expect-error Test-only Node import; production tsconfig intentionally omits Node types.
   const { resolve } = await import('node:path');
   return { default: await readFile(resolve(process.cwd(), 'src/ui/avatar.css'), 'utf8') };
 });

@@ -1,0 +1,66 @@
+name: Android debug APK
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/android-debug-apk.yml'
+      - 'android/**'
+      - 'assets/anatomy/**'
+      - 'capacitor.config.ts'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'public/**'
+      - 'scripts/assemble-anatomy-atlas.mjs'
+      - 'shared/**'
+      - 'src/**'
+      - 'tsconfig.json'
+      - 'vite.config.ts'
+      - '*.html'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-debug-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  assemble-debug:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install Android SDK packages
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;35.0.0'
+      - run: npm ci
+      - run: npm run build
+        env:
+          VITE_DISCUSSION_BROWSER_MEDIA_ENABLED: 'false'
+      - name: Sync the local Vite bundle to Android
+        run: npm exec --no -- cap sync android
+      - name: Assemble debug APK
+        working-directory: android
+        run: ./gradlew --no-daemon :app:assembleDebug
+      - name: Verify the packaged Mezfit entrypoint
+        shell: bash
+        run: unzip -p android/app/build/outputs/apk/debug/app-debug.apk assets/public/index.html | cmp - dist/index.html
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mezfit-android-debug-${{ github.run_id }}-${{ github.run_attempt }}
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
