@@ -11,9 +11,14 @@ from web_hosting import NoRedirect, WebHostingError
 ORIGIN = "https://mezfit.online"
 
 
-def expect_contract(opener, path, status, value, *, post=False, origin=ORIGIN, request_origin=None):
+def expect_contract(opener, path, status, value, *, post=False, origin=ORIGIN, request_origin=None, android=False):
+    headers = {"Content-Type": "application/json"}
+    if android:
+        headers["X-Mezfit-Client"] = "android"
+    if request_origin or not android:
+        headers["Origin"] = request_origin or origin
     request = Request(origin + path, method="POST" if post else "GET", data=b"{}" if post else None,
-                      headers={"Origin": request_origin or origin, "Content-Type": "application/json"})
+                      headers=headers)
     try:
         try:
             response = opener.open(request, timeout=20)
@@ -40,6 +45,13 @@ def main():
                     {"error": {"code": "INVALID_REGISTRATION" if enabled else "PASSWORD_AUTH_DISABLED"}}, post=True)
     expect_contract(opener, "/auth/password/login", 400 if enabled else 404,
                     {"error": "INVALID_REQUEST" if enabled else "NOT_FOUND"}, post=True)
+    expect_contract(opener, "/auth/password/login", 400 if enabled else 404,
+                    {"error": "INVALID_REQUEST" if enabled else "NOT_FOUND"}, post=True, android=True)
+    expect_contract(opener, "/auth/session", 403, {"error": "ORIGIN_MISMATCH"},
+                    android=True, request_origin="https://localhost")
+    expect_contract(opener, "/api/dexie-cloud/tokens", 401,
+                    {"error": {"code": "UNAUTHORIZED", "message": "Browser authentication required"}},
+                    post=True, android=True)
     for path in ("/auth/start", "/auth/callback"):
         expect_contract(opener, path, 410, {"error": "TELEGRAM_BROWSER_LOGIN_RETIRED"})
         # Popup POSTs share the same exact routes in the current production Gateway.

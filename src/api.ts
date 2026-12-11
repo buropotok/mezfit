@@ -2,6 +2,7 @@ import { isWebInviteToken, webInviteUrl } from './invite/webInviteUrl';
 import type { DexieCloudOptions } from 'dexie-cloud-addon';
 import type { VideoRecordingDiagnostic } from '../shared/video-recording-diagnostic';
 import { isPasswordUserId, parseBrowserSession, type BrowserSession, type PasswordBrowserIdentity } from './auth/browserSession';
+import { isAndroidAuth, requestAndroidAuth } from './auth/androidAuth';
 import { compressTelegramAvatar } from './media/telegram-avatar-compress';
 import { localizeBundledExerciseName } from './exerciseLocalization';
 import type { SetEntryFactDraft } from './workout/setEntryTypes';
@@ -449,7 +450,7 @@ async function apiRequest<T>(initData: string, path: string, init?: RequestInit)
 }
 
 async function browserAuthRequest(action: 'session' | 'logout', signal?: AbortSignal): Promise<Response> {
-  const response = await fetch(`/auth/${action}`, {
+  const response = isAndroidAuth() ? await requestAndroidAuth({ operation: action }, signal) : await fetch(`/auth/${action}`, {
     method: action === 'session' ? 'GET' : 'POST',
     credentials: 'same-origin',
     cache: 'no-store',
@@ -503,17 +504,28 @@ export async function loginBrowserAccount(
   input: BrowserCredentials, signal: AbortSignal,
   options?: { bindSessionToLogin: boolean },
 ): Promise<PasswordBrowserIdentity> {
-  const response = await fetch('/auth/password/login', {
-    method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal,
-    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
-  });
+  const android = isAndroidAuth();
+  const bindSessionToLogin = android || options?.bindSessionToLogin;
+  let response: Response;
+  if (android) {
+    if (input.pin === undefined) throw new ApiError(400, 'Для входа нужен PIN-код');
+    response = await requestAndroidAuth({ operation: 'login', body: { login: input.login, pin: input.pin } }, signal);
+  } else {
+    response = await fetch('/auth/password/login', {
+      method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal,
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
+    });
+  }
   if (!response.ok) throw new ApiError(response.status, 'Не удалось войти');
-  const submitted = options?.bindSessionToLogin
+  const submitted = bindSessionToLogin
     ? parseBrowserSession(await response.json().catch(() => null)) : null;
   const identity = await getBrowserSession(signal);
-  if (!identity || identity.telegramUserId !== null) throw new ApiError(502, 'Браузер не сохранил сессию Mezfit');
-  if (options?.bindSessionToLogin && (!submitted || submitted.telegramUserId !== null
+  if (!identity || identity.telegramUserId !== null) {
+    throw new ApiError(502, android ? 'Не удалось сохранить сессию Mezfit' : 'Браузер не сохранил сессию Mezfit');
+  }
+  if (bindSessionToLogin && (!submitted || submitted.telegramUserId !== null
     || submitted.userId !== identity.userId || identity.login !== input.login.toLowerCase())) {
+    if (android) throw new ApiError(502, 'Не удалось подтвердить аккаунт Mezfit');
     throw new ApiError(409, webInviteErrors.WEB_INVITE_ACCOUNT_CHANGED, 'WEB_INVITE_ACCOUNT_CHANGED');
   }
   return identity;
@@ -750,6 +762,7 @@ function isCloudTokenResponse(value: unknown): value is CloudTokenResponse {
 }
 
 function requestBrowserDexieToken(publicKey: string, signal?: AbortSignal): Promise<Response> {
+  if (isAndroidAuth()) return requestAndroidAuth({ operation: 'dexieTokens', body: { public_key: publicKey } }, signal);
   return fetch('/api/dexie-cloud/tokens', {
     method: 'POST',
     credentials: 'same-origin',

@@ -29,6 +29,8 @@ const PIN_ATTEMPT_WINDOW = 15 * 60;
 const PIN_ATTEMPT_LIMIT = 5;
 const PASSWORD_VERIFIER = /^\$argon2id\$v=19\$m=19456,t=2,p=1\$([A-Za-z0-9+/]{22})\$([A-Za-z0-9+/]{43})$/;
 const DEXIE_TOKEN_PATH = '/api/dexie-cloud/tokens';
+const ANDROID_SESSION_HEADER = 'X-Mezfit-Android-Session';
+const ANDROID_PATHS = new Set([PASSWORD_LOGIN_PATH, '/auth/session', DEXIE_TOKEN_PATH]);
 const DISCUSSION_MEDIA_PATH = '/api/discussion-media/browser';
 const R2_MEDIA_ORIGIN = 'https://mezfit.buropotok.workers.dev';
 const MAX_DEVICE_KEY_LENGTH = 8192;
@@ -53,6 +55,7 @@ const FLOW_TTL = 600;
 const LEGACY_SESSION_TTL = 12 * 60 * 60;
 const SESSION_RENEW_INTERVAL = 24 * 60 * 60;
 const SESSION_TTL = 400 * SESSION_RENEW_INTERVAL;
+const ANDROID_SESSION_TTL = 30 * SESSION_RENEW_INTERVAL;
 const MAX_JWT_LENGTH = 12000;
 const POPUP_TTL = 300;
 const JWKS_TTL = 300_000;
@@ -646,21 +649,40 @@ function passwordSessionView(account) {
     ...(account.pinConfigured === true ? { pinConfigured: true } : {}) };
 }
 
-function passwordSessionCookie(host, account, key, now) {
-  return cookie(COOKIE_SESSION, signed({
+function passwordSessionValue(host, account, config, now) {
+  const ttl = config.android ? ANDROID_SESSION_TTL : SESSION_TTL;
+  return signed({
     version: 3, host, userId: account.userId, login: account.login, role: account.role,
     ...(account.linkedTelegramAccount === true ? { linkedTelegramAccount: true, roles: account.roles } : {}),
     ...(account.pinConfigured === true ? { pinConfigured: true } : {}),
-    iat: now, exp: now + SESSION_TTL,
-  }, key), SESSION_TTL);
+    ...(config.android ? { channel: 'android' } : {}),
+    iat: now, exp: now + ttl,
+  }, config.key);
+}
+
+function passwordSessionCookie(host, account, config, now) {
+  return cookie(COOKIE_SESSION, passwordSessionValue(host, account, config, now), SESSION_TTL);
+}
+
+function passwordSessionResponse(host, account, config, now, issueSession) {
+  const view = passwordSessionView(account);
+  if (!issueSession) return json(200, view);
+  return config.android ? respond(200, view, {
+    'Content-Type': 'application/json; charset=utf-8',
+    [ANDROID_SESSION_HEADER]: passwordSessionValue(host, account, config, now),
+  }) : json(200, view, [passwordSessionCookie(host, account, config, now)]);
 }
 
 function passwordSession(event, config, host, now) {
   if (!passwordAuthEnabled()) return null;
-  const data = verified(readCookies(event)[COOKIE_SESSION], config.key);
+  const raw = config.android ? requestHeader(event, ANDROID_SESSION_HEADER.toLowerCase()) : readCookies(event)[COOKIE_SESSION];
+  const data = verified(raw, config.key);
+  const ttl = config.android ? ANDROID_SESSION_TTL : SESSION_TTL;
   return data?.version === 3 && data.host === host && validPasswordAccount(data)
+    && data.channel === (config.android ? 'android' : undefined)
+    && (!config.android || data.pinConfigured === true)
     && Number.isInteger(data.iat) && data.iat <= now + 60
-    && Number.isInteger(data.exp) && data.exp > now && data.exp <= data.iat + SESSION_TTL
+    && Number.isInteger(data.exp) && data.exp > now && data.exp <= data.iat + ttl
     ? data : null;
 }
 
@@ -773,14 +795,17 @@ async function changeBrowserPin(input, event, context, config, host, readPasswor
   if (response.status === 409) return json(409, { error: 'PASSWORD_CHANGED' });
   if (!response.ok || (await response.json())?.changed !== true) return passwordUnavailable();
   return json(200, { changed: true }, [
-    passwordSessionCookie(host, { ...account, pinConfigured: true }, config.key, epoch()),
+    passwordSessionCookie(host, { ...account, pinConfigured: true }, config, epoch()),
   ]);
 }
 
 async function passwordLogin(event, context, config, host, readPasswordAccount) {
-  if (!checkOrigin(event, host)) return json(403, { error: 'ORIGIN_MISMATCH' });
+  if (!config.android && !checkOrigin(event, host)) return json(403, { error: 'ORIGIN_MISMATCH' });
   const input = popupPayload(event, PASSWORD_BODY_LIMIT);
   try {
+    if (config.android && (input?.action !== undefined || !isPin(input?.pin))) {
+      return json(400, { error: 'INVALID_REQUEST' });
+    }
     if (input?.action === 'change-pin') {
       return await changeBrowserPin(input, event, context, config, host, readPasswordAccount);
     }
@@ -809,9 +834,7 @@ async function passwordLogin(event, context, config, host, readPasswordAccount) 
       return invalidPassword();
     }
     const sessionAccount = storedPin ? { ...account, pinConfigured: true } : account;
-    return json(200, passwordSessionView(sessionAccount), [
-      passwordSessionCookie(host, sessionAccount, config.key, epoch()),
-    ]);
+    return passwordSessionResponse(host, sessionAccount, config, epoch(), true);
   } catch {
     return passwordUnavailable();
   }
@@ -846,7 +869,7 @@ async function verifiedProfileForSession(profile, config) {
 
 function verifiedSession(event, config, host, now) {
   // Retire Telegram browser cookies at every shared authorization boundary.
-  if (browserPasswordOnly()) return null;
+  if (config.android || browserPasswordOnly()) return null;
   const data = verified(readCookies(event)[COOKIE_SESSION], config.key);
   if (!data || (data.version !== 1 && data.version !== 2) || data.host !== host
       || !Number.isSafeInteger(data.telegramUserId) || data.telegramUserId <= 0
@@ -863,9 +886,7 @@ async function session(event, config, host) {
   const now = epoch();
   const password = passwordSession(event, config, host, now);
   if (password) {
-    const cookies = now - password.iat >= SESSION_RENEW_INTERVAL
-      ? [passwordSessionCookie(host, password, config.key, now)] : [];
-    return json(200, passwordSessionView(password), cookies);
+    return passwordSessionResponse(host, password, config, now, now - password.iat >= SESSION_RENEW_INTERVAL);
   }
   const data = verifiedSession(event, config, host, now);
   if (!data) return json(401, { authenticated: false });
@@ -1033,7 +1054,7 @@ async function discussionMedia(event, config, host) {
 }
 
 async function dexieTokens(event, config, host) {
-  if (!checkOrigin(event, host)) return tokenError(403, 'ORIGIN_MISMATCH', 'Forbidden origin');
+  if (!config.android && !checkOrigin(event, host)) return tokenError(403, 'ORIGIN_MISMATCH', 'Forbidden origin');
   const now = epoch();
   const password = passwordSession(event, config, host, now);
   const identity = password ?? verifiedSession(event, config, host, now);
@@ -1295,6 +1316,15 @@ async function handleBrowserRequest(event, context, readAccount, readPasswordAcc
   if (!host) {
     if (isTokenRoute || isMediaRoute) return tokenError(403, 'UNAPPROVED_AUTH_HOST', 'Forbidden host');
     return json(403, { error: 'UNAPPROVED_AUTH_HOST' });
+  }
+  const client = requestHeader(event, 'x-mezfit-client');
+  if (client !== undefined) {
+    // The marker selects the transport. Only the PIN or signed Android session authenticates the account.
+    if (client !== 'android' || host !== 'mezfit.online' || !ANDROID_PATHS.has(event.path)
+        || requestHeader(event, 'origin') !== undefined || requestHeader(event, 'sec-fetch-site') !== undefined) {
+      return json(403, { error: 'ORIGIN_MISMATCH' });
+    }
+    config.android = true;
   }
   if (isLoginUrl) {
     if (host !== LOGIN_URL_HOST) return json(403, { error: 'UNAPPROVED_AUTH_HOST' });

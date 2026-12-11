@@ -23,11 +23,11 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: package-lock.json
+      - run: npm ci
       - name: Verify Telegram OIDC Yandex Function contracts
         run: node --test tools/yandex-infrastructure/browser-auth/*.node-contract.cjs
       - name: Verify Telegram JWKS mirror Worker contracts
         run: node --test tools/jwks-mirror/*.node-contract.mjs
-      - run: npm ci
       - name: Verify the private browser invitations bundle
         run: |
           node_modules/.bin/esbuild worker/lib/dexie-cloud-web-invitations.ts --bundle --target=node22 --platform=node --format=cjs --outfile="$RUNNER_TEMP/web-invitations.cjs"

@@ -43,6 +43,12 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+          cache: gradle
+          cache-dependency-path: |
+            android/**/*.gradle
+            android/gradle.properties
+            android/gradle/wrapper/gradle-wrapper.properties
+            package-lock.json
       - name: Install Android SDK packages
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;35.0.0'
@@ -54,7 +60,19 @@ jobs:
         run: npm exec --no -- cap sync android
       - name: Assemble debug APK
         working-directory: android
-        run: ./gradlew --no-daemon :app:assembleDebug
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/mezfit-android-gradle.log"
+          for delay in 30 60 0; do
+            if ./gradlew --no-daemon :app:assembleDebug 2>&1 | tee "$log"; then
+              exit 0
+            fi
+            if [[ "$delay" == 0 ]] || ! grep -Eq 'repo\.maven\.apache\.org.*Received status code 429' "$log"; then
+              exit 1
+            fi
+            echo "::warning::Maven Central responded with HTTP 429. Retrying in ${delay}s."
+            sleep "$delay"
+          done
       - name: Verify the packaged Mezfit entrypoint
         shell: bash
         run: unzip -p android/app/build/outputs/apk/debug/app-debug.apk assets/public/index.html | cmp - dist/index.html
