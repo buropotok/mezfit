@@ -7,6 +7,7 @@ import { recordingOptionsCandidates, usesSensorCameraDimensions, VIDEO_RECORDING
 import { hasCameraFrame, matchesCameraOrientation, waitForCameraFrame } from './camera-orientation';
 import { getVideoRecordingFormatPreference } from './video-recording-format-preference';
 import { reportVideoRecordingFailure } from './video-recording-diagnostics';
+import { createMirroredCameraStream } from './mirrored-camera-stream';
 import type { VideoRecordingDiagnostic, VideoRecordingErrorCode } from '../../shared/video-recording-diagnostic';
 
 export interface VideoNoteRecording {
@@ -59,7 +60,10 @@ function cameraError(error: unknown): string {
  * useVideoNoteCameraSession; this hook owns MediaRecorder and recorded bytes.
  * No recording, permission request, upload or publication occurs on mount.
  */
-export function useVideoNoteRecorder(onRecorded?: (clip: VideoNoteRecording) => void, profile: VideoRecordingProfile = 'circle', session = false) {
+export function useVideoNoteRecorder(
+  onRecorded?: (clip: VideoNoteRecording) => void, profile: VideoRecordingProfile = 'circle', session = false,
+  mirrorFrontCamera = false,
+) {
   const maxDurationMs = VIDEO_RECORDING_PROFILES[profile].maxDurationMs;
   const onRecordedRef = useRef(onRecorded);
   onRecordedRef.current = onRecorded;
@@ -76,6 +80,7 @@ export function useVideoNoteRecorder(onRecorded?: (clip: VideoNoteRecording) => 
   const onStopTimeoutRef = useRef<(() => void) | null>(null);
   const validationInputRef = useRef<MediaInput | null>(null);
   const recordingStreamRef = useRef<MediaStream | null>(null);
+  const disposeRecordingFrames = useRef<(() => void) | null>(null);
   const resolveStopRef = useRef<((clip: VideoNoteRecording | null) => void) | null>(null);
   const startedAtRef = useRef(0);
   const stoppedAtRef = useRef(0);
@@ -112,6 +117,12 @@ export function useVideoNoteRecorder(onRecorded?: (clip: VideoNoteRecording) => 
     tickRef.current = null;
     deadlineRef.current = null;
   }, []);
+  const releaseRecordingInput = useCallback(() => {
+    disposeRecordingFrames.current?.();
+    disposeRecordingFrames.current = null;
+    recordingStreamRef.current?.getTracks().forEach(track => { track.enabled = false; });
+    recordingStreamRef.current = null;
+  }, []);
 
   const cancel = useCallback(() => {
     epochRef.current += 1;
@@ -138,12 +149,11 @@ export function useVideoNoteRecorder(onRecorded?: (clip: VideoNoteRecording) => 
         try { recorder.stop(); } catch { /* WebView already ended recording. */ }
       }
     }
-    recordingStreamRef.current?.getTracks().forEach(track => { track.enabled = false; });
-    recordingStreamRef.current = null;
+    releaseRecordingInput();
     resolveStopRef.current?.(null);
     resolveStopRef.current = null;
     updateStatus('idle');
-  }, [clearTimers, discardCamera, updateStatus]);
+  }, [clearTimers, discardCamera, releaseRecordingInput, updateStatus]);
 
   const release = useCallback(() => {
     cancel();
@@ -356,6 +366,28 @@ export function useVideoNoteRecorder(onRecorded?: (clip: VideoNoteRecording) => 
 
     let recorder: MediaRecorder | null = null;
     try {
+      let recorderInput = source;
+      const actualFacing = cameraSettingsRef.current.facingMode;
+      if (mirrorFrontCamera && !ordinary && facing === 'user' && actualFacing !== 'environment') {
+        const controller = new AbortController();
+        previewAbortRef.current = controller;
+        try {
+          const mirrored = await createMirroredCameraStream(source, controller.signal);
+          if (!current()) { mirrored.dispose(); return false; }
+          disposeRecordingFrames.current = mirrored.dispose;
+          recorderInput = mirrored.stream;
+          setStream(recorderInput);
+        } catch (cause) {
+          if (!current()) return false;
+          reportFailure('CAMERA_PREVIEW_NOT_READY', { errorName: cause instanceof Error ? cause.name : 'unknown' });
+          release();
+          setError(withErrorCode('Не удалось подготовить изображение камеры. Попробуйте ещё раз.', 'CAMERA_PREVIEW_NOT_READY'));
+          updateStatus('error');
+          return false;
+        } finally {
+          if (previewAbortRef.current === controller) previewAbortRef.current = null;
+        }
+      }
       let chosen: MediaRecorderOptions | null = null;
       let lastStartErrorName = 'unknown';
       const startupFailures: string[] = [];
@@ -363,7 +395,7 @@ export function useVideoNoteRecorder(onRecorded?: (clip: VideoNoteRecording) => 
       for (const attempt of candidates) {
         let candidateRecorder: MediaRecorder | null = null;
         try {
-          candidateRecorder = new MediaRecorder(source, attempt);
+          candidateRecorder = new MediaRecorder(recorderInput, attempt);
           if (singleFileRecording) candidateRecorder.start();
           else candidateRecorder.start(1000);
           recorder = candidateRecorder;
@@ -432,8 +464,7 @@ export function useVideoNoteRecorder(onRecorded?: (clip: VideoNoteRecording) => 
         activeRecorder.onstop = null;
         activeRecorder.onerror = null;
         clearTimers();
-        recordingStreamRef.current?.getTracks().forEach(track => { track.enabled = false; });
-        recordingStreamRef.current = null;
+        releaseRecordingInput();
         const recorderMimeType = activeRecorder.mimeType || chunks[0]?.type || '';
         const reportedTypes = [activeRecorder.mimeType, chunks[0]?.type].filter(Boolean);
         const isWebm = options.mimeType?.startsWith('video/webm') ?? false;
@@ -549,8 +580,7 @@ export function useVideoNoteRecorder(onRecorded?: (clip: VideoNoteRecording) => 
     } catch (cause) {
       reportFailure('RECORDER_START_FAILED', { errorName: cause instanceof DOMException ? cause.name : 'unknown' });
       recorderRef.current = null;
-      recordingStreamRef.current?.getTracks().forEach(track => { track.enabled = false; });
-      recordingStreamRef.current = null;
+      releaseRecordingInput();
       if (recorder && recorder.state !== 'inactive') {
         try { recorder.stop(); } catch { /* Startup already failed. */ }
       }
@@ -559,7 +589,8 @@ export function useVideoNoteRecorder(onRecorded?: (clip: VideoNoteRecording) => 
       updateStatus('error');
       return false;
     }
-  }, [acquire, clearTimers, discardCamera, failProcessing, liveStream, maxDurationMs, prepare, profile, release, reportFailure, stop, updateStatus]);
+  }, [acquire, clearTimers, discardCamera, failProcessing, liveStream, maxDurationMs, mirrorFrontCamera, prepare, profile,
+    release, releaseRecordingInput, reportFailure, stop, updateStatus]);
 
   useEffect(() => {
     mountedRef.current = true;

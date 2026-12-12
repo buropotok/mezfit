@@ -94,11 +94,14 @@ export function useVideoOrientation(
   const track = current?.track;
   const rotation = track?.rotation ?? 0;
   const flip = track?.flip ?? false;
+  const aspectRatio = track && track.width > 0 && track.height > 0
+    ? (rotation === 90 || rotation === 270 ? track.height / track.width : track.width / track.height)
+    : undefined;
   const pending = Boolean(src && (!current || !current.visible && !current.error));
   const transformed: CSSProperties | undefined = rotation || flip ? {
       transform: `scaleX(${flip ? -1 : 1}) rotate(${rotation}deg) scale(${current?.scale ?? 1})`,
       transformOrigin: 'center',
     } : undefined;
   const style: CSSProperties | undefined = src && !current?.visible ? { ...transformed, visibility: 'hidden' } : transformed;
-  return { src: current?.url ?? src, rotation, flip, style, pending, error: current?.error };
+  return { src: current?.url ?? src, rotation, flip, aspectRatio, style, pending, error: current?.error };
 }

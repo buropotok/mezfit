@@ -1,11 +1,15 @@
-import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useEffectEvent, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Button } from 'konsta/react';
 import { FloatingActionButton, IconButton, Text } from '../ui';
 import { DISCUSSION_VIDEO_THUMBNAIL_CACHE_MAX_BYTES, type DiscussionMediaCacheEntry } from '../media/discussionMediaCache';
 import { copyAnnotationImage } from './discussion-annotation';
 import { useDiscussionMediaSource } from './useDiscussionMediaSource';
 import { useVideoOrientation } from '../media/useVideoOrientation';
+import { isNativeAndroid } from '../platform/capacitor';
 import { DiscussionVideoControls } from './DiscussionVideoControls';
+
+// Android WebView substitutes its own play image if the poster attribute is absent.
+const transparentPoster = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
 
 export interface DiscussionImageSource {
   src: string;
@@ -48,6 +52,7 @@ export function DiscussionMedia({ src, type, durationSeconds, cache, photoPrevie
   const [imageReady, setImageReady] = useState(false);
   const [frameReady, setFrameReady] = useState(false);
   const [displayedVideoSource, setDisplayedVideoSource] = useState<string>();
+  const [cover, setCover] = useState<{ src: string; ratio: number }>();
   const [captureError, setCaptureError] = useState(false);
   const [usePlainSource, setUsePlainSource] = useState(false);
   const player = useRef<HTMLVideoElement>(null);
@@ -57,6 +62,8 @@ export function DiscussionMedia({ src, type, durationSeconds, cache, photoPrevie
   const currentRetry = useRef(retry);
   currentRetry.current = retry;
   const thumbnail = mode === 'thumbnail';
+  const nativeAndroid = isNativeAndroid();
+  const playOnOpen = startAt === undefined && Boolean(autoPlay || (nativeAndroid && mode === 'viewer'));
   const viewerPreview = type === 'photo' && mode === 'viewer' ? photoPreview : undefined;
   const staticVideoPreview = type === 'video' && thumbnail ? videoPreview : undefined;
   const pairedVideo = type === 'video' && Boolean(videoPreview);
@@ -71,8 +78,15 @@ export function DiscussionMedia({ src, type, durationSeconds, cache, photoPrevie
   const crossOrigin = mode === 'viewer' && (!autoPlay || pairedVideo) && !usePlainSource && mediaSrc?.startsWith('https:')
     ? 'anonymous' : undefined;
   const orientation = useVideoOrientation(player, imageMode ? undefined : mediaSrc, 'contain',
-    `${usePlainSource}:${failed}:${retry}:${mode}`, pairedVideo);
+    `${usePlainSource}:${failed}:${retry}:${mode}`, pairedVideo || nativeAndroid);
   const videoVisible = Boolean(orientation.src) && displayedVideoSource === orientation.src && !orientation.pending;
+  const coverSrc = imageMode ? mediaSrc : orientation.src;
+  const coverRatio = thumbnail && type === 'video' && (orientation.aspectRatio ?? (cover?.src === coverSrc ? cover?.ratio : undefined));
+  const rememberCover = (width: number, height: number) => {
+    if (thumbnail && type === 'video' && coverSrc && width > 0 && height > 0) {
+      setCover({ src: coverSrc, ratio: width / height });
+    }
+  };
   const showVideoFrame = () => {
     setFrameReady(true);
     setDisplayedVideoSource(orientation.src);
@@ -118,20 +132,27 @@ export function DiscussionMedia({ src, type, durationSeconds, cache, photoPrevie
   const content = imageMode
     ? <img key={String(usePlainSource)} ref={photo} crossOrigin={crossOrigin} src={mediaSrc} alt={staticVideoPreview ? 'Обложка видео' : mode === 'preview' ? 'Предпросмотр фото' : 'Фото во вложении'}
         style={viewerPreview && !imageReady ? { visibility: 'hidden' } : undefined}
-        loading={thumbnail ? 'lazy' : 'eager'} referrerPolicy="no-referrer" onLoad={() => setImageReady(true)} onError={handleError} />
+        loading={thumbnail ? 'lazy' : 'eager'} referrerPolicy="no-referrer" onLoad={event => {
+          setImageReady(true);
+          rememberCover(event.currentTarget.naturalWidth, event.currentTarget.naturalHeight);
+        }} onError={handleError} />
     : <video key={String(usePlainSource)} ref={player} crossOrigin={crossOrigin} src={orientation.src} aria-label={mode === 'preview' ? 'Предпросмотр видео' : 'Видео во вложении'}
-        style={orientation.style}
-        playsInline autoPlay={startAt === undefined && autoPlay} preload={mode === 'viewer' ? 'auto' : 'metadata'}
+        style={orientation.style} poster={nativeAndroid ? transparentPoster : undefined}
+        playsInline autoPlay={playOnOpen} preload={mode === 'viewer' ? 'auto' : 'metadata'}
         onWaiting={pairedVideo ? () => setFrameReady(false) : undefined}
         onPlaying={pairedVideo ? showVideoFrame : undefined}
         onLoadedData={showVideoFrame} onSeeking={() => setFrameReady(false)} onSeeked={showVideoFrame}
         onLoadedMetadata={event => {
           const video = event.currentTarget;
-          if (thumbnail) { seekThumbnail(video); return; }
+          if (thumbnail) {
+            rememberCover(video.videoWidth, video.videoHeight);
+            seekThumbnail(video);
+            return;
+          }
           if (startAt !== undefined) {
             video.currentTime = Number.isFinite(video.duration) ? Math.min(startAt, video.duration) : startAt;
           }
-          setPaused(video.paused && !autoPlay);
+          setPaused(video.paused && !playOnOpen);
         }}
         onPlay={() => setPaused(false)} onPause={() => setPaused(true)} onEnded={() => setPaused(true)}
         onError={handleError} />;
@@ -145,6 +166,8 @@ export function DiscussionMedia({ src, type, durationSeconds, cache, photoPrevie
   }}><Text variant="body">Повторить</Text></Button>;
 
   return <div ref={container} className={`discussion-media discussion-media--${mode}`}
+    data-video-cover={coverRatio ? true : undefined}
+    style={coverRatio ? { '--discussion-cover-ratio': coverRatio } as CSSProperties : undefined}
     data-video-preview={pairedVideo || undefined} data-video-ready={pairedVideo && videoVisible && !failed || undefined} onClick={event => event.stopPropagation()}>
     {viewerPreview && !imageReady && <ViewerImagePreview {...viewerPreview} label="Миниатюра фото" />}
     {mode === 'viewer' && videoPreview && (!videoVisible || failed)

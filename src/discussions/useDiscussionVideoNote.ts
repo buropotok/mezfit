@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import { isNativeAndroid } from '../platform/capacitor';
 import { useVideoNoteRecorder, type VideoNoteRecording } from '../video-note/useVideoNoteRecorder';
 import { useRecordingGesture } from './useRecordingGesture';
 
@@ -12,7 +13,7 @@ export function useDiscussionVideoNote(onRecorded: (clip: VideoNoteRecording, pr
     delivery.current = 'preview';
     if (intent === 'send') onRecorded(clip);
     else onRecorded(clip, true);
-  }, 'circle', true);
+  }, 'circle', true, isNativeAndroid());
   const gesture = useRecordingGesture({ status: recorder.status, onCancelGesture,
     onLock: () => { delivery.current = 'preview'; },
     start: async () => {
