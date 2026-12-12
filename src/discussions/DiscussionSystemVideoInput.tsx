@@ -1,4 +1,10 @@
 import type { Ref } from 'react';
+import { isNativeAndroid } from '../platform/capacitor';
+import { usesSensorCameraDimensions } from '../video-note/video-recording-profile';
+
+export function usesSystemDiscussionVideoCapture(): boolean {
+  return isNativeAndroid() || usesSensorCameraDimensions();
+}
 
 export function DiscussionSystemVideoInput({ inputRef, onFile }: {
   inputRef: Ref<HTMLInputElement>;

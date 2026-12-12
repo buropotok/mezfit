@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { checkBrowserDexieCloudToken, getBrowserSession, loginBrowserAccount, logoutBrowserSession } from './api';
+import { checkBrowserDexieCloudToken, getBrowserSession, loginBrowserAccount, logoutBrowserSession, requestBrowserDiscussionMedia } from './api';
 
 const { request } = vi.hoisted(() => ({ request: vi.fn() }));
 vi.mock('@capacitor/core', () => ({
@@ -47,4 +47,20 @@ it('refuses to open a restored session that does not match the Android sign-in',
     .mockResolvedValueOnce({ status: 200, body: JSON.stringify({ ...identity, userId: '4503599627370497', authenticated: true }) });
   await expect(loginBrowserAccount({ login: 'fixture', pin: '0123' }, new AbortController().signal))
     .rejects.toMatchObject({ status: 502 });
+});
+
+it('signs a video upload through the Android session transport', async () => {
+  const webFetch = vi.fn();
+  vi.stubGlobal('fetch', webFetch);
+  const input = { storageKey: 'fixture-key', contentType: 'video/mp4', sizeBytes: 123 };
+  const signedUpload = { storageKey: input.storageKey, putUrl: 'https://storage.example/fixture', expiresAt: 123456 };
+  request.mockResolvedValueOnce({ status: 200, body: JSON.stringify(signedUpload) });
+  const expectedSubject = `tg:${identity.userId}`;
+
+  await expect(requestBrowserDiscussionMedia('yandex-sign', input, expectedSubject)).resolves.toEqual(signedUpload);
+
+  expect(request).toHaveBeenCalledExactlyOnceWith({ operation: 'discussionMedia', body: {
+    ...input, operation: 'yandex-sign', expectedSubject,
+  } });
+  expect(webFetch).not.toHaveBeenCalled();
 });

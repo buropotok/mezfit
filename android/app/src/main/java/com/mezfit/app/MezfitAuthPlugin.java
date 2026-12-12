@@ -27,6 +27,7 @@ import javax.net.ssl.HttpsURLConnection;
 @CapacitorPlugin(name = "MezfitAuth")
 public class MezfitAuthPlugin extends Plugin {
     private static final String ORIGIN = "https://mezfit.online";
+    private static final String DISCUSSION_MEDIA_PATH = "/api/discussion-media/browser";
     private static final String SESSION_HEADER = "X-Mezfit-Android-Session";
     private static final String STORE = "mezfit-android-auth";
     private static final String SESSION = "session";
@@ -47,6 +48,9 @@ public class MezfitAuthPlugin extends Plugin {
                     break;
                 case "dexieTokens":
                     call.resolve(exchange("/api/dexie-cloud/tokens", call.getObject("body", new JSObject()), false));
+                    break;
+                case "discussionMedia":
+                    call.resolve(exchange(DISCUSSION_MEDIA_PATH, call.getObject("body", new JSObject()), false));
                     break;
                 case "logout":
                     clearSession();
@@ -69,7 +73,7 @@ public class MezfitAuthPlugin extends Plugin {
             connection.setInstanceFollowRedirects(false);
             connection.setUseCaches(false);
             connection.setConnectTimeout(TIMEOUT_MS);
-            connection.setReadTimeout(TIMEOUT_MS);
+            connection.setReadTimeout(DISCUSSION_MEDIA_PATH.equals(path) ? 20000 : TIMEOUT_MS);
             connection.setRequestProperty("Accept", "application/json");
             connection.setRequestProperty("X-Mezfit-Client", "android");
             if (session != null) connection.setRequestProperty(SESSION_HEADER, session);
@@ -82,7 +86,7 @@ public class MezfitAuthPlugin extends Plugin {
                 String updatedSession = connection.getHeaderField(SESSION_HEADER);
                 if (updatedSession != null) saveSession(updatedSession);
                 else if (login) throw new IOException("Missing Android session");
-            } else if (status == 401 && !login) {
+            } else if (status == 401 && !login && !DISCUSSION_MEDIA_PATH.equals(path)) {
                 clearSession();
             }
             return response(status, data);

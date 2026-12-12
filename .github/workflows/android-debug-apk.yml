@@ -55,7 +55,7 @@ jobs:
       - run: npm ci
       - run: npm run build
         env:
-          VITE_DISCUSSION_BROWSER_MEDIA_ENABLED: 'false'
+          VITE_DISCUSSION_BROWSER_MEDIA_ENABLED: 'true'
       - name: Sync the local Vite bundle to Android
         run: npm exec --no -- cap sync android
       - name: Assemble debug APK
@@ -76,6 +76,13 @@ jobs:
       - name: Verify the packaged Mezfit entrypoint
         shell: bash
         run: unzip -p android/app/build/outputs/apk/debug/app-debug.apk assets/public/index.html | cmp - dist/index.html
+      - name: Verify the packaged recording permissions
+        shell: bash
+        run: |
+          permissions=$("$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest permissions android/app/build/outputs/apk/debug/app-debug.apk)
+          for permission in CAMERA RECORD_AUDIO MODIFY_AUDIO_SETTINGS; do
+            grep -Fx "android.permission.$permission" <<< "$permissions"
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: mezfit-android-debug-${{ github.run_id }}-${{ github.run_attempt }}

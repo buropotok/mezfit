@@ -1,16 +1,14 @@
-import { Capacitor, registerPlugin } from '@capacitor/core';
+import { registerPlugin } from '@capacitor/core';
+import type { BrowserDiscussionMediaRequest } from '../api';
 
 type AndroidAuthRequest = { operation: 'session' | 'logout' }
   | { operation: 'login'; body: { login: string; pin: string } }
-  | { operation: 'dexieTokens'; body: { public_key: string } };
+  | { operation: 'dexieTokens'; body: { public_key: string } }
+  | { operation: 'discussionMedia'; body: BrowserDiscussionMediaRequest };
 
 const androidAuth = registerPlugin<{
   request(input: AndroidAuthRequest): Promise<{ status: number; body: string }>;
 }>('MezfitAuth');
-
-export function isAndroidAuth(): boolean {
-  return Capacitor.getPlatform() === 'android' && Capacitor.isNativePlatform();
-}
 
 export async function requestAndroidAuth(input: AndroidAuthRequest, signal?: AbortSignal): Promise<Response> {
   signal?.throwIfAborted();

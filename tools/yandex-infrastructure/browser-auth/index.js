@@ -30,8 +30,8 @@ const PIN_ATTEMPT_LIMIT = 5;
 const PASSWORD_VERIFIER = /^\$argon2id\$v=19\$m=19456,t=2,p=1\$([A-Za-z0-9+/]{22})\$([A-Za-z0-9+/]{43})$/;
 const DEXIE_TOKEN_PATH = '/api/dexie-cloud/tokens';
 const ANDROID_SESSION_HEADER = 'X-Mezfit-Android-Session';
-const ANDROID_PATHS = new Set([PASSWORD_LOGIN_PATH, '/auth/session', DEXIE_TOKEN_PATH]);
 const DISCUSSION_MEDIA_PATH = '/api/discussion-media/browser';
+const ANDROID_PATHS = new Set([PASSWORD_LOGIN_PATH, '/auth/session', DEXIE_TOKEN_PATH, DISCUSSION_MEDIA_PATH]);
 const R2_MEDIA_ORIGIN = 'https://mezfit.buropotok.workers.dev';
 const MAX_DEVICE_KEY_LENGTH = 8192;
 const PASSWORD_USER_ID_MIN = 2 ** 52;
@@ -936,7 +936,7 @@ function signMediaDelegation(privateKey, claims) {
  * the cookie, the session signing key, or any supplied actor identity.
  */
 async function discussionMedia(event, config, host) {
-  if (!checkOrigin(event, host)) return tokenError(403, 'ORIGIN_MISMATCH', 'Forbidden origin');
+  if (!config.android && !checkOrigin(event, host)) return tokenError(403, 'ORIGIN_MISMATCH', 'Forbidden origin');
   const now = epoch();
   const password = passwordSession(event, config, host, now);
   const identity = password ?? verifiedSession(event, config, host, now);
@@ -945,7 +945,7 @@ async function discussionMedia(event, config, host) {
     return tokenError(503, 'MEDIA_UNAVAILABLE', 'Browser media is not configured');
   }
   const diagnosticInput = popupPayload(event, 8192);
-  if (diagnosticInput?.operation === 'diagnostic') {
+  if (!config.android && diagnosticInput?.operation === 'diagnostic') {
     // Separate audience: a diagnostic proof cannot authorize a storage operation.
     if (Object.keys(diagnosticInput).some(key => !['operation', 'report', 'expectedSubject'].includes(key))
       || !isRecord(diagnosticInput.report)

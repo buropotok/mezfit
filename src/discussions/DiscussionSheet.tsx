@@ -38,14 +38,13 @@ import { DiscussionAnnotationEditor, type AnnotationExit } from './DiscussionAnn
 import { DiscussionMediaStage } from './DiscussionMediaStage';
 import { DiscussionPhotoPreview } from './DiscussionPhotoPreview';
 import { DiscussionVideoRecorder } from './DiscussionVideoRecorder';
-import { DiscussionSystemVideoInput } from './DiscussionSystemVideoInput';
+import { DiscussionSystemVideoInput, usesSystemDiscussionVideoCapture } from './DiscussionSystemVideoInput';
 import { DiscussionAttachmentSaveDialog, type DiscussionAttachmentSaveTarget } from './DiscussionVideoSaveDialog';
 import { startPressScale } from '../ui/PressScale';
 import { runHapticProbe } from '../telegram';
 import { useRecordingButtonAnimation } from './useRecordingButtonAnimation';
 import { RECORDING_LOCK_DISTANCE } from './useRecordingGesture';
 import { shouldShowWebViewUpdate, VideoWebViewUpdatePopover } from '../video-note/VideoWebViewUpdatePopover';
-import { usesSensorCameraDimensions } from '../video-note/video-recording-profile';
 import { DiscussionMessageText } from './DiscussionMessageText';
 import './discussion-sheet.css';
 
@@ -147,7 +146,7 @@ function OpenDiscussion({ repository, threadId, anchor, focusMessageId, onClose,
   const browserSession = useCloudConnections()?.browserSession;
   const sessionMedia = discussionMediaAvailableForSession(browserSession);
   const browserMedia = Boolean(browserSession && sessionMedia);
-  const systemVideoCapture = browserMedia && usesSensorCameraDimensions();
+  const systemVideoCapture = browserMedia && usesSystemDiscussionVideoCapture();
   const supportsMedia = sessionMedia && repository.supportsMedia;
   const media = useDiscussionMedia(repository, draft, !readOnly && sessionMedia, browserMedia);
   const sendRecordedVideo = useEffectEvent((file: File) => {
