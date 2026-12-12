@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { KonstaProvider } from 'konsta/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { DiscussionMedia } from './DiscussionMedia';
 import { DiscussionVideoNote } from './DiscussionVideoNote';
+import * as capacitorPlatform from '../platform/capacitor';
+import * as videoOrientation from '../media/videoOrientation';
 
 const full = 'https://media.example/full/video-id';
 const preview = 'https://media.example/preview/video-id';
@@ -21,6 +23,47 @@ it('renders a static video cover in chat and opens the viewer only on activation
   expect(open).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('link', { name: 'Открыть видео' }));
   expect(open).toHaveBeenCalledOnce();
+});
+
+it('uses the portrait frame proportions for a stored cover and an older attachment', async () => {
+  vi.spyOn(videoOrientation, 'readVideoOrientation').mockResolvedValue({ width: 720, height: 1280, rotation: 0 });
+  const { container } = render(<KonstaProvider theme="ios" dark>
+    <DiscussionMedia src={full} mode="thumbnail" type="video" videoPreview={{ src: preview }} />
+    <DiscussionMedia src={full} mode="thumbnail" type="video" />
+  </KonstaProvider>);
+  const cover = screen.getByAltText('Обложка видео');
+  Object.defineProperties(cover, { naturalWidth: { value: 270 }, naturalHeight: { value: 480 } });
+  fireEvent.load(cover);
+  const video = container.querySelector('video');
+  if (!video) throw new Error('Missing cover video');
+  Object.defineProperties(video, { videoWidth: { value: 720 }, videoHeight: { value: 1280 }, duration: { value: 4 } });
+  fireEvent.loadedMetadata(video);
+
+  for (const media of [cover, video]) {
+    expect(media.closest<HTMLElement>('[data-video-cover]')?.style.getPropertyValue('--discussion-cover-ratio')).toBe('0.5625');
+  }
+  expect(video.currentTime).toBe(3);
+  await waitFor(() => expect(video.style.visibility).toBe(''));
+});
+
+it('opens Android videos with Mezfit controls and preserves explicitly requested stop frames', () => {
+  vi.spyOn(capacitorPlatform, 'isNativeAndroid').mockReturnValue(true);
+  const { container, rerender } = render(<KonstaProvider theme="ios" dark>
+    <DiscussionMedia src={full} mode="viewer" type="video" />
+  </KonstaProvider>);
+  const video = container.querySelector('video');
+  if (!video) throw new Error('Missing viewer video');
+  expect(video.poster).toMatch(/^data:image\/gif/);
+  expect(video.autoplay).toBe(true);
+  expect(video.controls).toBe(false);
+
+  rerender(<KonstaProvider theme="ios" dark>
+    <DiscussionMedia src={full} mode="viewer" type="video" startAt={4.5} />
+  </KonstaProvider>);
+  Object.defineProperty(video, 'duration', { value: 12 });
+  fireEvent.loadedMetadata(video);
+  expect(video.autoplay).toBe(false);
+  expect(video.currentTime).toBe(4.5);
 });
 
 it('attaches video-note Full in the opening gesture and detaches it on collapse', () => {

@@ -2,6 +2,7 @@
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useVideoNoteRecorder } from './useVideoNoteRecorder';
+import * as mirroredCamera from './mirrored-camera-stream';
 
 class FakeMediaRecorder {
   static isTypeSupported = (type: string) => type === 'video/mp4;codecs=avc1,mp4a.40.2';
@@ -106,4 +107,34 @@ it('automatically stops and publishes exactly one video note at 60 seconds', asy
   expect(result.current.status).toBe('idle');
   await act(async () => { expect(await result.current.stop()).toBeNull(); });
   expect(onRecorded).toHaveBeenCalledOnce();
+});
+
+it('records and displays the same reflected stream while keeping the camera session reusable', async () => {
+  const capture = fakeStream();
+  const mirrored = fakeStream();
+  const openMirror = vi.spyOn(mirroredCamera, 'createMirroredCameraStream')
+    .mockResolvedValue({ stream: mirrored.stream, dispose: mirrored.stop });
+  try {
+    const recorderInput = vi.fn<(stream: MediaStream) => void>();
+    vi.stubGlobal('MediaRecorder', class extends FakeMediaRecorder {
+      constructor(stream: MediaStream) { super(stream); recorderInput(stream); }
+    });
+    getUserMedia.mockResolvedValue(capture.stream);
+    const onRecorded = vi.fn();
+    const { result } = renderHook(() => useVideoNoteRecorder(onRecorded, 'circle', false, true));
+
+    await act(async () => { expect(await result.current.start('user', true)).toBe(false); });
+    expect(openMirror).not.toHaveBeenCalled();
+    await act(async () => { expect(await result.current.start('user')).toBe(true); });
+    expect(result.current.stream).toBe(mirrored.stream);
+    expect(recorderInput).toHaveBeenCalledExactlyOnceWith(mirrored.stream);
+    await act(async () => { await result.current.stop(); });
+
+    expect(mirrored.stop).toHaveBeenCalledOnce();
+    expect(capture.stop).not.toHaveBeenCalled();
+    expect(result.current.hasStream('user')).toBe(true);
+    expect(onRecorded).toHaveBeenCalledOnce();
+  } finally {
+    openMirror.mockRestore();
+  }
 });
