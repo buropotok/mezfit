@@ -30,6 +30,8 @@ jobs:
   assemble-debug:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    outputs:
+      unsigned-artifact: ${{ steps.bundle.outputs.name }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -64,7 +66,7 @@ jobs:
         run: |
           log="$RUNNER_TEMP/mezfit-android-gradle.log"
           for delay in 30 60 0; do
-            if ./gradlew --no-daemon :app:assembleDebug 2>&1 | tee "$log"; then
+            if ./gradlew --no-daemon -PmezfitUnsignedApk=true -PmezfitVersionCode="$GITHUB_RUN_NUMBER" :app:assembleDebug 2>&1 | tee "$log"; then
               exit 0
             fi
             if [[ "$delay" == 0 ]] || ! grep -Eq 'repo\.maven\.apache\.org.*Received status code 429' "$log"; then
@@ -73,19 +75,77 @@ jobs:
             echo "::warning::Maven Central responded with HTTP 429. Retrying in ${delay}s."
             sleep "$delay"
           done
+      - name: Stage unsigned APK
+        id: bundle
+        shell: bash
+        run: |
+          apks=(android/app/build/outputs/apk/debug/*.apk)
+          test "${#apks[@]}" = 1
+          cp -- "${apks[0]}" "$RUNNER_TEMP/mezfit-unsigned.apk"
+          echo "name=mezfit-android-unsigned-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
       - name: Verify the packaged Mezfit entrypoint
         shell: bash
-        run: unzip -p android/app/build/outputs/apk/debug/app-debug.apk assets/public/index.html | cmp - dist/index.html
+        run: unzip -p "$RUNNER_TEMP/mezfit-unsigned.apk" assets/public/index.html | cmp - dist/index.html
       - name: Verify the packaged recording permissions
         shell: bash
         run: |
-          permissions=$("$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest permissions android/app/build/outputs/apk/debug/app-debug.apk)
+          permissions=$("$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest permissions "$RUNNER_TEMP/mezfit-unsigned.apk")
           for permission in CAMERA RECORD_AUDIO MODIFY_AUDIO_SETTINGS; do
             grep -Fx "android.permission.$permission" <<< "$permissions"
           done
       - uses: actions/upload-artifact@v4
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        with:
+          name: ${{ steps.bundle.outputs.name }}
+          path: ${{ runner.temp }}/mezfit-unsigned.apk
+          if-no-files-found: error
+          retention-days: 1
+
+  sign-test-apk:
+    needs: assemble-debug
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install Android Build Tools
+        run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;35.0.0"'
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.assemble-debug.outputs.unsigned-artifact }}
+          path: ${{ runner.temp }}/mezfit-signing-input
+      - name: Sign and verify test APK
+        shell: bash
+        env:
+          KEYSTORE_B64: ${{ secrets.MEZFIT_ANDROID_KEYSTORE_B64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.MEZFIT_ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          test -n "$KEYSTORE_B64" && test -n "$KEYSTORE_PASSWORD" || {
+            echo '::error::Configure both Mezfit Android test signing secrets.'
+            exit 1
+          }
+          umask 077
+          work=$(mktemp -d "$RUNNER_TEMP/mezfit-signing.XXXXXX")
+          trap 'rm -rf -- "$work"' EXIT
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > "$work/mezfit-test.p12"
+          unset KEYSTORE_B64
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          "$tools/zipalign" -P 16 -f 4 "$RUNNER_TEMP/mezfit-signing-input/mezfit-unsigned.apk" "$work/aligned.apk"
+          "$tools/apksigner" sign --ks "$work/mezfit-test.p12" --ks-type PKCS12 \
+            --ks-key-alias mezfit-test --ks-pass env:KEYSTORE_PASSWORD \
+            --out "$RUNNER_TEMP/app-debug.apk" "$work/aligned.apk"
+          expected=$(keytool -exportcert -storetype PKCS12 -keystore "$work/mezfit-test.p12" \
+            -alias mezfit-test -storepass:env KEYSTORE_PASSWORD | sha256sum | cut -d ' ' -f 1)
+          verified=$("$tools/apksigner" verify --print-certs "$RUNNER_TEMP/app-debug.apk")
+          actual=$(awk -F ': ' '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print $2}' <<< "$verified")
+          test "$actual" = "$expected"
+          echo "Test APK certificate SHA-256: $actual"
+      - uses: actions/upload-artifact@v4
         with:
           name: mezfit-android-debug-${{ github.run_id }}-${{ github.run_attempt }}
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: ${{ runner.temp }}/app-debug.apk
           if-no-files-found: error
           retention-days: 14

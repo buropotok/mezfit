@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import type { MessageAttachment } from '../data/cloud/discussion-contracts';
 import { downloadDiscussionMedia, downloadDiscussionMediaWithStatus, readDiscussionMedia, type DiscussionMediaCacheEntry } from '../media/discussionMediaCache';
 import { canRequestTelegramFileDownload, requestTelegramFileDownload } from '../telegram';
+import { isNativeAndroid } from '../platform/capacitor';
+import { saveAndroidDiscussionVideo } from '../platform/android-discussion-media';
 import { MezfitDialog, MezfitDialogButton } from '../ui/konsta-mezfit/Dialog';
 import { Text } from '../ui/primitives';
 
@@ -70,7 +72,9 @@ export function DiscussionAttachmentSaveDialog({ target, onClose, onStatus }: {
   const [shareFailed, setShareFailed] = useState(false);
   const [nativeDeclined, setNativeDeclined] = useState(false);
   const active = useRef(false);
+  const nativeSave = useRef<AbortController | null>(null);
   const videoAttachment = mediaType === 'video' || mediaType === 'video-note';
+  const androidVideo = videoAttachment && isNativeAndroid();
   const telegramFirst = 'url' in target && !target.cache.browserSession && videoAttachment && !nativeDeclined && canRequestTelegramFileDownload();
 
   useEffect(() => {
@@ -104,13 +108,33 @@ export function DiscussionAttachmentSaveDialog({ target, onClose, onStatus }: {
   }, [target, mediaType, label, readAttempt, telegramFirst, videoAttachment]);
 
   const shareData = file ? { files: [file] } : null;
-  const canShare = !telegramFirst && !shareFailed && shareData && navigator.canShare?.(shareData) && typeof navigator.share === 'function';
+  const canShare = !androidVideo && !telegramFirst && !shareFailed && shareData && navigator.canShare?.(shareData) && typeof navigator.share === 'function';
   const retained = mediaType === 'video-note' ? 'Видеокружок остался в чате.' : `${label} осталось в чате.`;
   const cancelled = `Сохранение отменено. ${retained}`;
   const finish = (message: string) => {
     if (!active.current) return;
     onStatus(message);
     onClose();
+  };
+
+  useEffect(() => () => { nativeSave.current?.abort(); }, []);
+
+  const saveOnAndroid = async (video: File) => {
+    if (nativeSave.current) return;
+    const controller = new AbortController();
+    nativeSave.current = controller;
+    setSaving(true);
+    try {
+      const { saved } = await saveAndroidDiscussionVideo(video, controller.signal);
+      if (!active.current) return;
+      if (saved) finish(`Файл «${video.name}» сохранён.`);
+      else setNotice(cancelled);
+    } catch {
+      if (active.current && !controller.signal.aborted) setError(`Не удалось сохранить файл. ${retained}`);
+    } finally {
+      nativeSave.current = null;
+      if (active.current) setSaving(false);
+    }
   };
 
   const share = async () => {
@@ -141,7 +165,7 @@ export function DiscussionAttachmentSaveDialog({ target, onClose, onStatus }: {
     if (saving || (loading && !telegramFirst)) return;
     setError('');
     setNotice('');
-    if ('url' in target && !nativeDeclined && (telegramFirst || navigator.onLine !== false)) {
+    if (!androidVideo && 'url' in target && !nativeDeclined && (telegramFirst || navigator.onLine !== false)) {
       const name = discussionAttachmentFileName(mediaType, target.cache.mimeType);
       setSaving(true);
       if (requestTelegramFileDownload(target.url, name, accepted => {
@@ -168,6 +192,7 @@ export function DiscussionAttachmentSaveDialog({ target, onClose, onStatus }: {
       }
       return;
     }
+    if (androidVideo) { void saveOnAndroid(file); return; }
     try {
       downloadLocalFile(file);
       finish(`Запрос на скачивание отправлен. Ищите «${file.name}» в «Файлах» или «Загрузках».`);
@@ -179,7 +204,7 @@ export function DiscussionAttachmentSaveDialog({ target, onClose, onStatus }: {
   return <MezfitDialog opened title={<Text variant="headline">Сохранить {label.toLowerCase()}</Text>} onBackdropClick={onClose}
     content={<>
       <Text>{telegramFirst ? 'Подтвердите скачивание в диалоге Telegram.'
-        : loading ? `Подготавливаем ${label.toLowerCase()}…` : canShare
+        : loading ? `Подготавливаем ${label.toLowerCase()}…` : androidVideo ? 'Выберите папку в системном окне Android.' : canShare
         ? (mediaType === 'video' ? 'В системном меню выберите «Сохранить видео», если этот пункт доступен.'
           : 'В системном меню выберите сохранение файла, если этот пункт доступен.')
         : 'Скачанный файл можно найти в «Файлах» или «Загрузках».'}</Text>
@@ -189,7 +214,7 @@ export function DiscussionAttachmentSaveDialog({ target, onClose, onStatus }: {
     buttons={<>
       <MezfitDialogButton onClick={onClose}><Text>Отмена</Text></MezfitDialogButton>
       <MezfitDialogButton strong disabled={(loading && !telegramFirst) || saving} onClick={canShare ? () => void share() : download}>
-        <Text>{canShare || (loading && !telegramFirst) ? 'Сохранить' : 'Скачать файл'}</Text>
+        <Text>{androidVideo || canShare || (loading && !telegramFirst) ? 'Сохранить' : 'Скачать файл'}</Text>
       </MezfitDialogButton>
     </>} />;
 }

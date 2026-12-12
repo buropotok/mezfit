@@ -39,6 +39,8 @@ import { DiscussionMediaStage } from './DiscussionMediaStage';
 import { DiscussionPhotoPreview } from './DiscussionPhotoPreview';
 import { DiscussionVideoRecorder } from './DiscussionVideoRecorder';
 import { DiscussionSystemVideoInput, usesSystemDiscussionVideoCapture } from './DiscussionSystemVideoInput';
+import { isNativeAndroid } from '../platform/capacitor';
+import { useAndroidDiscussionVideoPreparation } from './useAndroidDiscussionVideoPreparation';
 import { DiscussionAttachmentSaveDialog, type DiscussionAttachmentSaveTarget } from './DiscussionVideoSaveDialog';
 import { startPressScale } from '../ui/PressScale';
 import { runHapticProbe } from '../telegram';
@@ -148,6 +150,8 @@ function OpenDiscussion({ repository, threadId, anchor, focusMessageId, onClose,
   const browserMedia = Boolean(browserSession && sessionMedia);
   const systemVideoCapture = browserMedia && usesSystemDiscussionVideoCapture();
   const supportsMedia = sessionMedia && repository.supportsMedia;
+  const androidVideo = browserMedia && isNativeAndroid();
+  const nativeVideo = useAndroidDiscussionVideoPreparation(androidVideo && supportsMedia && !readOnly);
   const media = useDiscussionMedia(repository, draft, !readOnly && sessionMedia, browserMedia);
   const sendRecordedVideo = useEffectEvent((file: File) => {
     void media.choose(file, { sendToThread: threadId });
@@ -192,6 +196,7 @@ function OpenDiscussion({ repository, threadId, anchor, focusMessageId, onClose,
   const [discardingVoice, setDiscardingVoice] = useState(false);
   const voiceComposer = voiceInProgress || Boolean(voiceDraft) || discardingVoice;
   const gallery = useRef<HTMLInputElement>(null);
+  const androidVideoGallery = useRef<HTMLInputElement>(null);
   const photoPicker = useRef<HTMLInputElement>(null);
   const systemVideoPicker = useRef<HTMLInputElement>(null);
   const [attachmentsOpen, setAttachmentsOpen] = useState(false);
@@ -746,7 +751,7 @@ function OpenDiscussion({ repository, threadId, anchor, focusMessageId, onClose,
   }
   // LiquidPopover keeps its displayed item snapshot through the animation.
   const canAttachNow = useRef(canAttach);
-  canAttachNow.current = canAttach;
+  canAttachNow.current = canAttach && !nativeVideo.busy;
   const attachmentItems: LiquidPopoverItem[] = [
     { id: 'photo', icon: 'photo', label: 'Фото', onSelect: () => {
       if (!canAttachNow.current || pending.current) return;
@@ -766,7 +771,7 @@ function OpenDiscussion({ repository, threadId, anchor, focusMessageId, onClose,
     id: 'gallery', icon: 'photo', label: 'Из галереи', onSelect: () => {
       if (!canAttachNow.current || pending.current) return;
       setAttachmentsOpen(false);
-      gallery.current?.click();
+      (androidVideo ? androidVideoGallery.current : gallery.current)?.click();
     },
   });
 
@@ -972,6 +977,8 @@ function OpenDiscussion({ repository, threadId, anchor, focusMessageId, onClose,
       {voice.permissionReady && actionMode === 'microphone' && <Text variant="footnote" role="status">Микрофон доступен. Удерживайте кнопку для записи</Text>}
       {voice.status === 'processing' && <Text variant="footnote" role="status">Готовим голосовое сообщение…</Text>}
       {media.error && !outgoing && <Text variant="footnote" role="alert">{media.error}</Text>}
+      {nativeVideo.message && <Text variant="footnote" role={nativeVideo.busy ? 'status' : 'alert'}>{nativeVideo.message}</Text>}
+      {nativeVideo.busy && <Button rounded onClick={nativeVideo.cancel}><Text variant="footnote">Отмена</Text></Button>}
       {media.phase === 'checking' && (media.videoProgress === undefined
         ? <Text variant="footnote" role="status">Проверяем файл…</Text>
         : <><Text variant="footnote" role="status">{media.videoProgress === null ? 'Подготавливаем видео…'
@@ -1015,6 +1022,7 @@ function OpenDiscussion({ repository, threadId, anchor, focusMessageId, onClose,
     </div>}
     {supportsMedia && <>
       <input type="file" hidden ref={gallery} accept={DISCUSSION_MEDIA_ACCEPT} onChange={pickAttachment} />
+      {androidVideo && <input type="file" hidden ref={androidVideoGallery} accept="video/*" onChange={pickAttachment} />}
       <input type="file" hidden multiple ref={photoPicker} accept={DISCUSSION_MEDIA_ACCEPT.split(',').filter(type => type.startsWith('image/')).join(',')}
         onChange={pickPhotos} />
       {systemVideoCapture && <DiscussionSystemVideoInput inputRef={systemVideoPicker} onFile={file => {
@@ -1035,7 +1043,7 @@ function OpenDiscussion({ repository, threadId, anchor, focusMessageId, onClose,
           : <LiquidPopover isOpen={attachmentsOpen} onOpenChange={setAttachmentsOpen} triggerRef={addSurface}
             onPresentationChange={setAttachmentsPresented} layout="menu" label="Вложения" items={attachmentItems} {...material}
             trigger={<IconButton icon="paperclip"
-              label="Добавить вложение" disabled={!canAttach}
+              label="Добавить вложение" disabled={!canAttach || nativeVideo.busy}
               onPointerDown={() => {
                 const surface = addSurface.current;
                 if (typeof surface?.animate === 'function') startPressScale(surface, 1.5);
