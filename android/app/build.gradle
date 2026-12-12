@@ -1,5 +1,8 @@
 apply plugin: 'com.android.application'
 
+def mezfitVersionCode = providers.gradleProperty('mezfitVersionCode').getOrElse('1').toInteger()
+def mezfitUnsignedApk = providers.gradleProperty('mezfitUnsignedApk').isPresent()
+
 android {
     namespace = "com.mezfit.app"
     compileSdk = rootProject.ext.compileSdkVersion
@@ -7,7 +10,7 @@ android {
         applicationId "com.mezfit.app"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
+        versionCode mezfitVersionCode
         versionName "1.0"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -16,6 +19,11 @@ android {
         }
     }
     buildTypes {
+        debug {
+            if (mezfitUnsignedApk) {
+                signingConfig = null
+            }
+        }
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
@@ -34,6 +42,7 @@ dependencies {
     implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
     implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
     implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
+    implementation 'androidx.media3:media3-transformer:1.8.0'
     implementation project(':capacitor-android')
     implementation project(':capacitor-cordova-android-plugins')
 }

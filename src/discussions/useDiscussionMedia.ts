@@ -17,6 +17,7 @@ import { discussionMediaInputMime, inspectDiscussionMedia, prepareDiscussionVoic
 import type { VoiceRecording } from '../voice-note/useVoiceRecorder';
 import type { VideoNoteRecording } from '../video-note/useVideoNoteRecorder';
 import type { useDiscussionDraft } from './useDiscussionDraft';
+import { isNativeAndroid } from '../platform/capacitor';
 
 type Selection = Awaited<ReturnType<typeof inspectDiscussionMedia>> & {
   separate?: DiscussionMessageInput; restored?: boolean; photoPreview?: Blob; diagnostics?: MediaPipelineFields;
@@ -109,7 +110,9 @@ function describeSendError(reason: unknown, savingFile: boolean, aborted: boolea
       ? 'Mezfit облако не разрешило загрузку. Проверьте, действует ли вход в ваш аккаунт, и повторите отправку'
       : 'Mezfit облако не разрешило загрузку. Переоткройте Mezfit в Telegram');
     if (reason.code === 'SIGNER_UNAVAILABLE') return visible('Не удалось получить ссылку для загрузки. Повторите отправку');
-    return visible('Хранилище не приняло файл. Повторите отправку');
+    const detail = isNativeAndroid() && reason.code === 'HTTP' && reason.status
+      ? ` HTTP ${reason.status}${reason.s3Code ? `, ${reason.s3Code}` : ''}.` : '';
+    return visible(`Хранилище не приняло файл.${detail} Повторите отправку`);
   }
   return visible(savingFile
     ? 'Не удалось сохранить файл на устройстве. Освободите место и попробуйте ещё раз'
