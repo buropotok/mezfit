@@ -4,4 +4,7 @@
     <string name="title_activity_main">Mezfit</string>
     <string name="package_name">com.mezfit.app</string>
     <string name="custom_url_scheme">com.mezfit.app</string>
+    <string name="discussion_camera_record">Начать запись видео</string>
+    <string name="discussion_camera_stop">Остановить запись видео</string>
+    <string name="discussion_camera_cancel">Закрыть камеру</string>
 </resources>

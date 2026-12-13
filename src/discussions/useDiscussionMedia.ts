@@ -237,13 +237,13 @@ export function useDiscussionMedia(repository: DiscussionPort, draft: ReturnType
     };
   }, []);
 
-  async function prepareVideo(file: File, controller: AbortController, note?: Selection['metadata']): Promise<Selection> {
+  async function prepareVideo(file: File, controller: AbortController, note?: Selection['metadata'], androidCapture = false): Promise<Selection> {
     setVideoProgress(null);
     const trace = new MediaPipelineTrace();
     try {
       const pair = await prepareDiscussionVideoPair(file, repository.actorUserId, controller.signal, value => {
         if (active.current === controller && !controller.signal.aborted) setVideoProgress(value);
-      }, note, trace);
+      }, note, trace, androidCapture);
       const diagnostics = trace.snapshot();
       return { file: pair.file, metadata: pair.metadata, photoPreview: pair.thumbnail, diagnostics };
     } catch (reason) {
@@ -256,9 +256,10 @@ export function useDiscussionMedia(repository: DiscussionPort, draft: ReturnType
     }
   }
 
-  async function choose(file: File, { sendToThread, onSelected }: {
+  async function choose(file: File, { sendToThread, onSelected, androidCapture = false }: {
     sendToThread?: string;
     onSelected?: () => boolean;
+    androidCapture?: boolean;
   } = {}) {
     if (!enabledRef.current || active.current || photoSend.current || photos.length) return false;
     resume.current = null;
@@ -271,7 +272,7 @@ export function useDiscussionMedia(repository: DiscussionPort, draft: ReturnType
       const newVideo = !saved && import.meta.env.VITE_DISCUSSION_VIDEO_VARIANTS_ENABLED === 'true'
         && discussionMediaInputMime(file)?.startsWith('video/');
       const next = newVideo
-        ? await prepareVideo(file, controller)
+        ? await prepareVideo(file, controller, undefined, androidCapture)
         : await inspectDiscussionMedia(file, controller.signal);
       if (active.current !== controller) return false;
       if (controller.signal.aborted) { setPhase('idle'); return false; }

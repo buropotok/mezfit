@@ -154,7 +154,7 @@ function OpenDiscussion({ repository, threadId, anchor, focusMessageId, onClose,
   const nativeVideo = useAndroidDiscussionVideoPreparation(androidVideo && supportsMedia && !readOnly);
   const media = useDiscussionMedia(repository, draft, !readOnly && sessionMedia, browserMedia);
   const sendRecordedVideo = useEffectEvent((file: File) => {
-    void media.choose(file, { sendToThread: threadId });
+    void media.choose(file, { sendToThread: threadId, androidCapture: androidVideo });
   });
   useEffect(() => {
     if (!supportsMedia || !draft.ready || !state.title || state.error || contextUnavailable || readOnly) return;
@@ -1026,7 +1026,7 @@ function OpenDiscussion({ repository, threadId, anchor, focusMessageId, onClose,
       <input type="file" hidden multiple ref={photoPicker} accept={DISCUSSION_MEDIA_ACCEPT.split(',').filter(type => type.startsWith('image/')).join(',')}
         onChange={pickPhotos} />
       {systemVideoCapture && <DiscussionSystemVideoInput inputRef={systemVideoPicker} onFile={file => {
-        if (canAttach && !session.snapshot().deletion && !pending.current) void media.choose(file);
+        if (canAttach && !session.snapshot().deletion && !pending.current) void media.choose(file, { androidCapture: androidVideo });
       }} />}
     </>}
     {browserSession && !sessionMedia && <Text variant="caption" tone="muted">Вложения доступны через Telegram.</Text>}

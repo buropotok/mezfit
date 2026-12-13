@@ -104,6 +104,21 @@ it('skips conversion when compression is unnecessary, even with hardware preferr
   expect(trace.snapshot().conversionInitMs).toBeUndefined();
 });
 
+it('preserves the native Android MP4 if measured timing differs slightly from the capture profile', async () => {
+  track.getDisplayWidth.mockResolvedValue(1280);
+  track.getDisplayHeight.mockResolvedValue(720);
+  vi.spyOn(track, 'computeFrameRateMetrics').mockResolvedValue({ bestGuessFrameRate: 30.1 });
+  const controller = new AbortController();
+  const trace = new MediaPipelineTrace();
+
+  await expect(prepareDiscussionVideoPair(
+    source(), 'test-actor', controller.signal, () => controller.abort(), undefined, trace, true,
+  )).rejects.toMatchObject({ name: 'AbortError' });
+
+  expect(init).not.toHaveBeenCalled();
+  expect(trace.snapshot()).toMatchObject({ compressionRequired: 'false', mp4Attempt: 'not-needed' });
+});
+
 it('cancels the active conversion without attempting a fallback', async () => {
   const controller = new AbortController();
   const cancel = vi.fn(async () => {});
