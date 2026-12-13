@@ -67,13 +67,13 @@ it('confirms Android saving only after the system destination has been written',
   }
 });
 
-it('offers a retry when Android stalls and reports the Downloads location after a successful retry', async () => {
+it('offers a retry when Android stalls and reports the gallery after a successful retry', async () => {
   vi.useFakeTimers();
   const platform = vi.spyOn(androidPlatform, 'isNativeAndroid').mockReturnValue(true);
   let firstSave: ((result: { saved: boolean }) => void) | undefined;
   const save = vi.spyOn(androidMedia, 'saveAndroidDiscussionVideo')
     .mockImplementationOnce(() => new Promise(resolve => { firstSave = resolve; }))
-    .mockResolvedValueOnce({ saved: true, location: 'downloads' });
+    .mockResolvedValueOnce({ saved: true, location: 'gallery' });
   try {
     const file = new File(['video'], 'Запись.mp4', { type: 'video/mp4' });
     const { onClose, onStatus } = open({ file });
@@ -89,7 +89,7 @@ it('offers a retry when Android stalls and reports the Downloads location after 
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Сохранить' })); });
     await act(async () => firstSave?.({ saved: true }));
     expect(save).toHaveBeenCalledTimes(2);
-    expect(onStatus).toHaveBeenCalledExactlyOnceWith('Файл сохранён. Откройте «Файлы» → «Загрузки».');
+    expect(onStatus).toHaveBeenCalledExactlyOnceWith('Файл сохранён в галерее, в альбоме «Mezfit».');
     expect(onClose).toHaveBeenCalledOnce();
   } finally {
     platform.mockRestore();

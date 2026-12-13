@@ -9,9 +9,10 @@ const androidMedia = registerPlugin<{
   addListener(event: 'videoPreparation', listener: (status: AndroidVideoPreparationStatus) => void): Promise<PluginListenerHandle>;
   cancelPreparation(): Promise<void>;
   createVideoFile(input: { size: number; mime: string }): Promise<{ id: string }>;
+  createPhotoFile(input: { size: number; mime: string }): Promise<{ id: string }>;
   appendVideoFile(input: { id: string; offset: number; data: string }): Promise<void>;
   putVideo(input: { id: string; url: string }): Promise<{ status: number; body: string }>;
-  saveVideo(input: { id: string; name: string }): Promise<{ saved: boolean; location?: 'downloads' }>;
+  saveVideo(input: { id: string; name: string }): Promise<{ saved: boolean; location?: 'gallery' }>;
   releaseVideoFile(input: { id: string }): Promise<void>;
 }>('MezfitMedia');
 
@@ -30,9 +31,11 @@ function readChunk(blob: Blob): Promise<string> {
   });
 }
 
-async function withStagedVideo<T>(file: File, signal: AbortSignal | undefined, run: (id: string) => Promise<T>): Promise<T> {
+async function withStagedMedia<T>(file: File, signal: AbortSignal | undefined, run: (id: string) => Promise<T>,
+  photo = false): Promise<T> {
   signal?.throwIfAborted();
-  const { id } = await androidMedia.createVideoFile({ size: file.size, mime: file.type.split(';', 1)[0].toLowerCase().trim() });
+  const input = { size: file.size, mime: file.type.split(';', 1)[0].toLowerCase().trim() };
+  const { id } = await (photo ? androidMedia.createPhotoFile(input) : androidMedia.createVideoFile(input));
   const release = () => androidMedia.releaseVideoFile({ id }).catch(() => undefined);
   const onAbort = () => { void release(); };
   signal?.addEventListener('abort', onAbort, { once: true });
@@ -62,10 +65,14 @@ export function cancelAndroidVideoPreparation() {
 }
 
 export function saveAndroidDiscussionVideo(file: File, signal: AbortSignal) {
-  return withStagedVideo(file, signal, id => androidMedia.saveVideo({ id, name: file.name }));
+  return withStagedMedia(file, signal, id => androidMedia.saveVideo({ id, name: file.name }));
+}
+
+export function saveAndroidDiscussionPhoto(file: File, signal: AbortSignal) {
+  return withStagedMedia(file, signal, id => androidMedia.saveVideo({ id, name: file.name }), true);
 }
 
 export async function uploadAndroidDiscussionVideo(file: File, url: string, signal: AbortSignal): Promise<Response> {
-  const { status, body } = await withStagedVideo(file, signal, id => androidMedia.putVideo({ id, url }));
+  const { status, body } = await withStagedMedia(file, signal, id => androidMedia.putVideo({ id, url }));
   return new Response(body || null, { status });
 }
