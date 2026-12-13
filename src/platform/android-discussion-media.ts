@@ -11,7 +11,7 @@ const androidMedia = registerPlugin<{
   createVideoFile(input: { size: number; mime: string }): Promise<{ id: string }>;
   appendVideoFile(input: { id: string; offset: number; data: string }): Promise<void>;
   putVideo(input: { id: string; url: string }): Promise<{ status: number; body: string }>;
-  saveVideo(input: { id: string; name: string }): Promise<{ saved: boolean }>;
+  saveVideo(input: { id: string; name: string }): Promise<{ saved: boolean; location?: 'downloads' }>;
   releaseVideoFile(input: { id: string }): Promise<void>;
 }>('MezfitMedia');
 

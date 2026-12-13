@@ -67,6 +67,37 @@ it('confirms Android saving only after the system destination has been written',
   }
 });
 
+it('offers a retry when Android stalls and reports the Downloads location after a successful retry', async () => {
+  vi.useFakeTimers();
+  const platform = vi.spyOn(androidPlatform, 'isNativeAndroid').mockReturnValue(true);
+  let firstSave: ((result: { saved: boolean }) => void) | undefined;
+  const save = vi.spyOn(androidMedia, 'saveAndroidDiscussionVideo')
+    .mockImplementationOnce(() => new Promise(resolve => { firstSave = resolve; }))
+    .mockResolvedValueOnce({ saved: true, location: 'downloads' });
+  try {
+    const file = new File(['video'], 'Запись.mp4', { type: 'video/mp4' });
+    const { onClose, onStatus } = open({ file });
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }));
+    expect(screen.getByText('Сохраняем на устройстве…')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Сохранить' })).toHaveProperty('disabled', true);
+
+    act(() => { vi.advanceTimersByTime(120_000); });
+    expect(save.mock.calls[0][1].aborted).toBe(true);
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert').textContent).toContain('Попробуйте ещё раз.');
+
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Сохранить' })); });
+    await act(async () => firstSave?.({ saved: true }));
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(onStatus).toHaveBeenCalledExactlyOnceWith('Файл сохранён. Откройте «Файлы» → «Загрузки».');
+    expect(onClose).toHaveBeenCalledOnce();
+  } finally {
+    platform.mockRestore();
+    save.mockRestore();
+    vi.useRealTimers();
+  }
+});
+
 it('waits for Telegram to confirm the download request before closing', async () => {
   const downloadFile = vi.fn<(_params: { url: string; file_name: string }, callback: (accepted: boolean) => void) => void>();
   vi.stubGlobal('Telegram', { WebApp: { downloadFile, isVersionAtLeast: () => true } });

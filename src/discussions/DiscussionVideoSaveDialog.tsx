@@ -13,6 +13,8 @@ export type DiscussionAttachmentSaveTarget =
 /** Existing video callers and tests retain their public contract. */
 export type DiscussionVideoSaveTarget = DiscussionAttachmentSaveTarget;
 
+const androidSaveTimeoutMs = 120_000;
+
 function attachmentLabel(type: MessageAttachment['mediaType']): string {
   switch (type) {
     case 'photo': return 'Фото';
@@ -124,16 +126,29 @@ export function DiscussionAttachmentSaveDialog({ target, onClose, onStatus }: {
     const controller = new AbortController();
     nativeSave.current = controller;
     setSaving(true);
-    try {
-      const { saved } = await saveAndroidDiscussionVideo(video, controller.signal);
+    const timer = window.setTimeout(() => {
+      if (nativeSave.current !== controller) return;
+      nativeSave.current = null;
+      controller.abort();
       if (!active.current) return;
-      if (saved) finish(`Файл «${video.name}» сохранён.`);
+      setSaving(false);
+      setError(`Сохранение не завершилось. Попробуйте ещё раз. ${retained}`);
+    }, androidSaveTimeoutMs);
+    controller.signal.addEventListener('abort', () => window.clearTimeout(timer), { once: true });
+    try {
+      const { saved, location } = await saveAndroidDiscussionVideo(video, controller.signal);
+      if (!active.current || nativeSave.current !== controller) return;
+      if (saved) finish(location === 'downloads'
+        ? 'Файл сохранён. Откройте «Файлы» → «Загрузки».' : `Файл «${video.name}» сохранён.`);
       else setNotice(cancelled);
     } catch {
       if (active.current && !controller.signal.aborted) setError(`Не удалось сохранить файл. ${retained}`);
     } finally {
-      nativeSave.current = null;
-      if (active.current) setSaving(false);
+      window.clearTimeout(timer);
+      if (nativeSave.current === controller) {
+        nativeSave.current = null;
+        if (active.current) setSaving(false);
+      }
     }
   };
 
@@ -204,7 +219,8 @@ export function DiscussionAttachmentSaveDialog({ target, onClose, onStatus }: {
   return <MezfitDialog opened title={<Text variant="headline">Сохранить {label.toLowerCase()}</Text>} onBackdropClick={onClose}
     content={<>
       <Text>{telegramFirst ? 'Подтвердите скачивание в диалоге Telegram.'
-        : loading ? `Подготавливаем ${label.toLowerCase()}…` : androidVideo ? 'Выберите папку в системном окне Android.' : canShare
+        : loading ? `Подготавливаем ${label.toLowerCase()}…` : androidVideo ? (saving ? 'Сохраняем на устройстве…'
+          : 'Файл будет сохранён на устройстве.') : canShare
         ? (mediaType === 'video' ? 'В системном меню выберите «Сохранить видео», если этот пункт доступен.'
           : 'В системном меню выберите сохранение файла, если этот пункт доступен.')
         : 'Скачанный файл можно найти в «Файлах» или «Загрузках».'}</Text>
