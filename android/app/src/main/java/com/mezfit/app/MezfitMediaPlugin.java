@@ -1,11 +1,17 @@
 package com.mezfit.app;
 
 import android.app.Activity;
+import android.content.ContentValues;
 import android.content.Intent;
 import android.net.Uri;
+import android.os.Build;
+import android.os.Environment;
+import android.provider.MediaStore;
 import android.util.Base64;
+import android.util.Log;
 import android.webkit.ValueCallback;
 import androidx.activity.result.ActivityResult;
+import androidx.annotation.RequiresApi;
 import androidx.media3.common.util.UnstableApi;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
@@ -143,12 +149,51 @@ public final class MezfitMediaPlugin extends Plugin {
             return;
         }
         String name = call.getString("name", "Mezfit").replaceAll("[\\\\/\\p{Cntrl}]", "_");
+        String displayName = name.substring(0, Math.min(120, name.length()));
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            io.execute(() -> saveToDownloads(video, displayName, call));
+            return;
+        }
         Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-            .setType(video.mime).putExtra(Intent.EXTRA_TITLE, name.substring(0, Math.min(120, name.length())));
+            .setType(video.mime).putExtra(Intent.EXTRA_TITLE, displayName);
         getActivity().runOnUiThread(() -> {
             try { startActivityForResult(call, intent, "documentChosen"); }
             catch (RuntimeException ex) { call.reject("File picker unavailable", "VIDEO_SAVE_FAILED"); }
         });
+    }
+
+    @RequiresApi(Build.VERSION_CODES.Q)
+    private void saveToDownloads(StagedVideo video, String name, PluginCall call) {
+        var resolver = getContext().getContentResolver();
+        var values = new ContentValues();
+        values.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+        values.put(MediaStore.MediaColumns.MIME_TYPE, video.mime);
+        values.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
+        values.put(MediaStore.MediaColumns.IS_PENDING, 1);
+        Uri destination = null;
+        boolean published = false;
+        try {
+            destination = resolver.insert(MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values);
+            if (destination == null) throw new IOException("Downloads unavailable");
+            writeVideo(video, destination);
+            values.clear();
+            values.put(MediaStore.MediaColumns.IS_PENDING, 0);
+            synchronized (video) {
+                if (video.released || resolver.update(destination, values, null, null) != 1) {
+                    throw new IOException("Cannot publish video in Downloads");
+                }
+                published = true;
+            }
+        } catch (IOException | RuntimeException ex) {
+            call.reject("Cannot save video in Downloads", "VIDEO_SAVE_FAILED");
+            return;
+        } finally {
+            if (!published && destination != null) {
+                try { resolver.delete(destination, null, null); }
+                catch (RuntimeException ex) { Log.w("MezfitVideo", "Cannot remove pending download"); }
+            }
+        }
+        call.resolve(new JSObject().put("saved", true).put("location", "downloads"));
     }
 
     @ActivityCallback private void documentChosen(PluginCall call, ActivityResult result) {
@@ -164,16 +209,22 @@ public final class MezfitMediaPlugin extends Plugin {
             return;
         }
         io.execute(() -> {
-            try (InputStream input = new FileInputStream(video.file);
-                 OutputStream output = getContext().getContentResolver().openOutputStream(destination, "w")) {
-                if (output == null) throw new IOException("Destination unavailable");
-                copy(input, output);
+            try {
+                writeVideo(video, destination);
             } catch (IOException | RuntimeException ex) {
                 call.reject("Cannot write video", "VIDEO_SAVE_FAILED");
                 return;
             }
             call.resolve(new JSObject().put("saved", true));
         });
+    }
+
+    private void writeVideo(StagedVideo video, Uri destination) throws IOException {
+        try (InputStream input = new FileInputStream(video.file);
+             OutputStream output = getContext().getContentResolver().openOutputStream(destination, "w")) {
+            if (output == null) throw new IOException("Destination unavailable");
+            copy(input, output);
+        }
     }
 
     @PluginMethod public void putVideo(PluginCall call) {
