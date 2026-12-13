@@ -15,14 +15,15 @@ function videoTime(seconds: number) {
   return `${Math.floor(tenths / 600)}:${String(Math.floor(tenths / 10) % 60).padStart(2, '0')},${tenths % 10}`;
 }
 
-export function DiscussionVideoReview({ clip, onUse, onRetake, onTrimFallback, profile = 'portrait', confirmStyle, retakeStyle }: {
-  clip: VideoNoteRecording;
+export function DiscussionVideoReview({ clip, onUse, onRetake, onTrimFallback, prepare, profile = 'portrait', confirmStyle, retakeStyle }: {
+  clip: Pick<VideoNoteRecording, 'blob' | 'mimeType'>;
   onUse: (file: File) => void;
-  onRetake: () => void;
+  onRetake?: () => void;
   onTrimFallback?: (message: string) => void;
+  prepare?: (range: VideoTrimRange | undefined, signal: AbortSignal) => Promise<File>;
   profile?: VideoRecordingProfile;
   confirmStyle: CSSProperties;
-  retakeStyle: CSSProperties;
+  retakeStyle?: CSSProperties;
 }) {
   const video = useRef<HTMLVideoElement>(null);
   const playAfterSeek = useRef(false);
@@ -32,6 +33,7 @@ export function DiscussionVideoReview({ clip, onUse, onRetake, onTrimFallback, p
   const [info, setInfo] = useState<VideoTrimInfo>();
   const [range, setRange] = useState<VideoTrimRange>({ start: 0, end: 0 });
   const [cursor, setCursor] = useState(0);
+  const [inspecting, setInspecting] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const frames = useVideoTrimFilmstrip(url, info?.duration ?? 0);
@@ -44,11 +46,14 @@ export function DiscussionVideoReview({ clip, onUse, onRetake, onTrimFallback, p
       if (controller.signal.aborted) return;
       setInfo(result);
       setRange({ start: 0, end: result.duration });
+      setInspecting(false);
     }, () => {
       if (!controller.signal.aborted) {
+        setInspecting(false);
         if (clip.mimeType === 'video/webm') reportVideoRecordingFailure('WEBM_TRIM_INSPECTION_FAILED', profile);
         reportVideoRecordingFailure(APP_ERROR_CODES.MEDIA_REVIEW_INSPECTION_FAILED, 'media', { mediaMimeType: clip.mimeType });
-        setError(withErrorCode('Обрезка этой записи недоступна. Можно использовать исходное видео.', APP_ERROR_CODES.MEDIA_REVIEW_INSPECTION_FAILED));
+        setError(withErrorCode(prepare ? 'Не удалось прочитать длительность для обрезки.'
+          : 'Обрезка этой записи недоступна. Можно использовать исходное видео.', APP_ERROR_CODES.MEDIA_REVIEW_INSPECTION_FAILED));
       }
     });
     return () => {
@@ -56,7 +61,7 @@ export function DiscussionVideoReview({ clip, onUse, onRetake, onTrimFallback, p
       exportRequest.current?.abort();
       URL.revokeObjectURL(src);
     };
-  }, [clip, profile]);
+  }, [clip, profile, prepare]);
 
   const seek = (time: number) => {
     if (!video.current) return;
@@ -65,15 +70,18 @@ export function DiscussionVideoReview({ clip, onUse, onRetake, onTrimFallback, p
     video.current.currentTime = time;
     setCursor(time);
   };
-  const deliver = (blob: Blob, mimeType: string) => {
+  const submit = (file: File) => {
     if (submitted.current) return;
     submitted.current = true;
-    onUse(new File([blob], mimeType === 'video/webm' ? 'Видео.webm' : 'Видео.mp4', { type: mimeType }));
+    onUse(file);
   };
+  const deliver = (blob: Blob, mimeType: string) => submit(new File([blob], mimeType === 'video/webm' ? 'Видео.webm'
+    : mimeType === 'video/quicktime' ? 'Видео.mov' : 'Видео.mp4', { type: mimeType }));
   const useOriginal = () => { if (!exportRequest.current) deliver(clip.blob, clip.mimeType); };
   const confirm = async () => {
     if (exportRequest.current || submitted.current) return;
-    if (!info || (range.start === 0 && range.end === info.duration)) {
+    const selection = info && (range.start > 0 || range.end < info.duration) ? range : undefined;
+    if (!prepare && !selection) {
       useOriginal();
       return;
     }
@@ -82,7 +90,10 @@ export function DiscussionVideoReview({ clip, onUse, onRetake, onTrimFallback, p
     setBusy(true);
     setError('');
     try {
-      if (clip.mimeType === 'video/webm') {
+      if (prepare) {
+        const file = await prepare(selection, controller.signal);
+        if (!controller.signal.aborted) submit(file);
+      } else if (info && selection && clip.mimeType === 'video/webm') {
         const result = await trimRecordedWebm(clip.blob, info, range, controller.signal, reason => {
           if (controller.signal.aborted) return;
           reportVideoRecordingFailure('WEBM_EXACT_TRIM_FAILED', profile, {
@@ -99,17 +110,20 @@ export function DiscussionVideoReview({ clip, onUse, onRetake, onTrimFallback, p
           }
           deliver(result.blob, 'video/webm');
         }
-      } else {
+      } else if (info && selection) {
         const blob = await trimRecordedMp4(clip.blob, info, range, controller.signal);
         if (!controller.signal.aborted) deliver(blob, 'video/mp4');
       }
-    } catch {
+    } catch (reason) {
       if (!controller.signal.aborted) {
-        if (clip.mimeType === 'video/webm') reportVideoRecordingFailure('WEBM_TRIM_FAILED', profile, {
+        if (!prepare && clip.mimeType === 'video/webm') reportVideoRecordingFailure('WEBM_TRIM_FAILED', profile, {
           selectedFormat: 'video/webm', trimRequested: range.start.toFixed(3) + '..' + range.end.toFixed(3),
         });
         reportVideoRecordingFailure(APP_ERROR_CODES.MEDIA_REVIEW_TRIM_FAILED, 'media', { mediaMimeType: clip.mimeType });
-        setError(withErrorCode('Не удалось обрезать видео. Исходная запись доступна.', APP_ERROR_CODES.MEDIA_REVIEW_TRIM_FAILED));
+        const durationLimit = reason && typeof reason === 'object' && 'code' in reason && reason.code === 'VIDEO_DURATION';
+        setError(withErrorCode(durationLimit ? 'Выберите отрезок длиной до 3 минут.'
+          : prepare ? 'Не удалось подготовить видео. Попробуйте ещё раз.'
+          : 'Не удалось обрезать видео. Исходная запись доступна.', APP_ERROR_CODES.MEDIA_REVIEW_TRIM_FAILED));
       }
     } finally {
       if (exportRequest.current === controller) exportRequest.current = null;
@@ -202,12 +216,13 @@ export function DiscussionVideoReview({ clip, onUse, onRetake, onTrimFallback, p
           </div>
           <Text variant="caption" className="discussion-video-trim__times">{videoTime(range.start)} — {videoTime(range.end)}</Text>
         </>}
-        {busy && <Text variant="footnote" role="status">Готовим выбранный отрезок…</Text>}
+        {prepare && inspecting && <Text variant="footnote" role="status">Определяем длительность видео…</Text>}
+        {busy && <Text variant="footnote" role="status">Готовим видео…</Text>}
         {error && <Text variant="footnote" role="alert">{error}</Text>}
-        {error && info && <Button size="compact" onClick={useOriginal}>Использовать оригинал</Button>}
+        {error && info && !prepare && <Button size="compact" onClick={useOriginal}>Использовать оригинал</Button>}
       </div>
     </div>
-    <FloatingActionButton label="Удалить запись и записать заново" icon="x" style={retakeStyle} disabled={busy} onClick={onRetake} />
-    <FloatingActionButton label="Использовать видео" icon="check" style={confirmStyle} disabled={!url || busy} onClick={() => void confirm()} />
+    {onRetake && <FloatingActionButton label="Удалить запись и записать заново" icon="x" style={retakeStyle} disabled={busy} onClick={onRetake} />}
+    <FloatingActionButton label="Использовать видео" icon="check" style={confirmStyle} disabled={!url || busy || (Boolean(prepare) && inspecting)} onClick={() => void confirm()} />
   </>;
 }

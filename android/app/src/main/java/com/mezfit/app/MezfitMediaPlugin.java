@@ -9,8 +9,8 @@ import android.os.Environment;
 import android.provider.MediaStore;
 import android.util.Base64;
 import android.util.Log;
-import android.webkit.ValueCallback;
 import androidx.annotation.RequiresApi;
+import androidx.core.content.FileProvider;
 import androidx.media3.common.util.UnstableApi;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.PermissionState;
@@ -76,8 +76,22 @@ public final class MezfitMediaPlugin extends Plugin {
         preparation = new AndroidVideoPreparation(getContext(), io, state -> notifyListeners("videoPreparation", state));
     }
 
-    void prepareVideo(Uri source, ValueCallback<Uri[]> callback) {
-        preparation.start(source, callback);
+    @PluginMethod public void prepareVideo(PluginCall call) {
+        String id = call.getString("id", "");
+        int startMs = call.getInt("startMs", 0);
+        Integer endMs = call.getInt("endMs");
+        getActivity().runOnUiThread(() -> {
+            StagedFile media = staged.get(id);
+            if (!complete(media) || !isVideoMime(media.mime)) {
+                call.reject("Video file unavailable", "VIDEO_INPUT");
+                return;
+            }
+            Uri source = FileProvider.getUriForFile(getContext(), getContext().getPackageName() + ".fileprovider", media.file);
+            preparation.start(source, startMs, endMs == null ? null : endMs.longValue(), (output, error) -> {
+                if (output == null) call.reject("Cannot prepare video", error == null ? "VIDEO_CANCELLED" : error);
+                else call.resolve(new JSObject().put("uri", output.toString()));
+            });
+        });
     }
 
     void reportVideoCapture(String code) {
@@ -94,17 +108,20 @@ public final class MezfitMediaPlugin extends Plugin {
     }
 
     @PluginMethod public void createVideoFile(PluginCall call) {
-        createStagedFile(call, false);
+        createStagedFile(call, false, AndroidVideoPreparation.MAX_BYTES);
+    }
+
+    @PluginMethod public void createVideoSource(PluginCall call) {
+        createStagedFile(call, false, AndroidVideoPreparation.MAX_SOURCE_BYTES);
     }
 
     @PluginMethod public void createPhotoFile(PluginCall call) {
-        createStagedFile(call, true);
+        createStagedFile(call, true, MAX_PHOTO_BYTES);
     }
 
-    private void createStagedFile(PluginCall call, boolean photo) {
+    private void createStagedFile(PluginCall call, boolean photo, long limit) {
         int size = call.getInt("size", 0);
         String mime = call.getString("mime", "");
-        long limit = photo ? MAX_PHOTO_BYTES : AndroidVideoPreparation.MAX_BYTES;
         boolean supported = photo ? isPhotoMime(mime) : isVideoMime(mime);
         if (size <= 0 || size > limit || !supported) {
             call.reject("Invalid media file", "VIDEO_FILE_INVALID");
@@ -166,7 +183,7 @@ public final class MezfitMediaPlugin extends Plugin {
 
     @PluginMethod public void saveVideo(PluginCall call) {
         StagedFile media = staged.get(call.getString("id", ""));
-        if (!complete(media)) {
+        if (!complete(media) || media.size > AndroidVideoPreparation.MAX_BYTES) {
             call.reject("Media file unavailable", "VIDEO_FILE_INVALID");
             return;
         }
@@ -267,7 +284,7 @@ public final class MezfitMediaPlugin extends Plugin {
 
     @PluginMethod public void putVideo(PluginCall call) {
         StagedFile video = staged.get(call.getString("id", ""));
-        if (!complete(video) || !isVideoMime(video.mime)) {
+        if (!complete(video) || !isVideoMime(video.mime) || video.size > AndroidVideoPreparation.MAX_BYTES) {
             call.reject("Video file unavailable", "VIDEO_FILE_INVALID");
             return;
         }

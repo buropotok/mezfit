@@ -5,6 +5,7 @@ import type { ComponentProps } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { DiscussionSheet, type DiscussionSheetProps } from './DiscussionSheet';
 import type { DiscussionVideoRecorder } from './DiscussionVideoRecorder';
+import type { DiscussionVideoFileReview } from './DiscussionVideoFileReview';
 import { anchor, fixture, thread } from './discussion-fixture.test-support';
 import { inspectDiscussionMedia } from './discussion-media-file';
 import * as capacitorPlatform from '../platform/capacitor';
@@ -18,7 +19,17 @@ vi.mock('../../shared/discussion-media-limits', async original => ({
   ...await original<typeof import('../../shared/discussion-media-limits')>(),
   discussionMediaSenderPrefix: async () => '0'.repeat(64),
 }));
-vi.mock('./discussion-media-file', () => ({ inspectDiscussionMedia: vi.fn() }));
+vi.mock('./discussion-media-file', async original => ({
+  ...await original<typeof import('./discussion-media-file')>(), inspectDiscussionMedia: vi.fn(),
+}));
+vi.mock('./DiscussionVideoFileReview', () => ({
+  DiscussionVideoFileReview: ({ file, fromGallery, onUse }: ComponentProps<typeof DiscussionVideoFileReview>) =>
+    <section aria-label="Обрезка видео">
+      <button onClick={() => onUse(fromGallery ? new File(['prepared'], 'Видео.mp4', { type: 'video/mp4' }) : file)}>
+        Использовать отрезок
+      </button>
+    </section>,
+}));
 vi.mock('./DiscussionVideoRecorder', () => ({
   DiscussionVideoRecorder: ({ onCancel, onUse }: ComponentProps<typeof DiscussionVideoRecorder>) =>
     <section aria-label="Запись видео">
@@ -127,7 +138,10 @@ it('opens the iPhone system camera and previews the selected MOV without sending
   expect(port.send).not.toHaveBeenCalled();
 });
 
-it('opens Android native video capture and previews the take without sending', async () => {
+it.each([
+  ['Видео', 'environment'],
+  ['Из галереи', null],
+] as const)('opens Android video review from %s before preparing an attachment', async (entry, capture) => {
   session.browser = true;
   vi.stubEnv('VITE_DISCUSSION_BROWSER_MEDIA_ENABLED', 'true');
   vi.stubEnv('VITE_DISCUSSION_VIDEO_VARIANTS_ENABLED', 'false');
@@ -135,28 +149,32 @@ it('opens Android native video capture and previews the take without sending', a
   vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (Android)');
   const click = vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(() => {});
   const file = new File(['video'], 'VID_0001.mp4', { type: 'video/mp4' });
-  vi.mocked(inspectDiscussionMedia).mockResolvedValueOnce({
-    file,
+  vi.mocked(inspectDiscussionMedia).mockImplementationOnce(async prepared => ({
+    file: prepared,
     metadata: {
       id: 'android-video', storageKey: 'mvp-media/' + 'a'.repeat(64), mediaType: 'video',
-      mimeType: file.type, sizeBytes: file.size, fileName: file.name, durationSeconds: 2, uploadState: 'uploading',
+      mimeType: prepared.type, sizeBytes: prepared.size, fileName: prepared.name, durationSeconds: 2, uploadState: 'uploading',
     },
-  });
+  }));
 
   const { port } = await openAttachmentMenu();
   expect(screen.getByRole('menuitem', { name: 'Из галереи' })).toBeTruthy();
-  fireEvent.click(screen.getByRole('menuitem', { name: 'Видео' }));
+  fireEvent.click(screen.getByRole('menuitem', { name: entry }));
   expect(screen.queryByRole('region', { name: 'Запись видео' })).toBeNull();
   expect(click).toHaveBeenCalledOnce();
   const picker = click.mock.instances[0];
   if (!(picker instanceof HTMLInputElement)) throw new Error('Expected a file input');
   expect(picker.accept).toBe('video/*');
-  expect(picker.getAttribute('capture')).toBe('environment');
+  expect(picker.getAttribute('capture')).toBe(capture);
   fireEvent.change(picker, { target: { files: [] } });
   expect(inspectDiscussionMedia).not.toHaveBeenCalled();
   fireEvent.change(picker, { target: { files: [file] } });
+  expect(screen.getByRole('region', { name: 'Обрезка видео' })).toBeTruthy();
+  expect(inspectDiscussionMedia).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Использовать отрезок' }));
 
   await screen.findByRole('region', { name: 'Предпросмотр вложения' });
-  expect(inspectDiscussionMedia).toHaveBeenCalledExactlyOnceWith(file, expect.any(AbortSignal));
+  expect(inspectDiscussionMedia).toHaveBeenCalledExactlyOnceWith(entry === 'Видео' ? file
+    : expect.objectContaining({ name: 'Видео.mp4', type: 'video/mp4', size: 8 }), expect.any(AbortSignal));
   expect(port.send).not.toHaveBeenCalled();
 });

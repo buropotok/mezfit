@@ -10,6 +10,7 @@ import { discussionAnchorKey } from '../../shared/discussion-anchor';
 import type { LiquidPopoverItem } from '../ui/LiquidPopover';
 import { DiscussionSheet } from './DiscussionSheet';
 import { DiscussionVideoRecorder } from './DiscussionVideoRecorder';
+import { DiscussionVideoFileReview } from './DiscussionVideoFileReview';
 import { DiscussionSystemVideoInput, usesSystemDiscussionVideoCapture } from './DiscussionSystemVideoInput';
 import { isNativeAndroid } from '../platform/capacitor';
 import { useAndroidDiscussionVideoPreparation } from './useAndroidDiscussionVideoPreparation';
@@ -26,6 +27,7 @@ interface OpenedEntity {
   parent: NavigationContext | null;
   account: object;
   recording?: boolean;
+  reviewFile?: File;
   takeRecordedVideo?: () => File | undefined;
 }
 
@@ -140,10 +142,13 @@ export function useEntityDiscussions(target: EntityDiscussionTarget | null,
       pendingVideo = undefined;
       return video;
     };
-    setOpened(previous => previous === recording ? { ...previous, recording: false, takeRecordedVideo } : previous);
+    setOpened(previous => previous === recording ? { ...previous, recording: false, reviewFile: undefined, takeRecordedVideo } : previous);
   };
   const content = current && onNavigationContextChange ? current.recording
-    ? systemVideoCapture
+    ? current.reviewFile
+      ? <DiscussionVideoFileReview file={current.reviewFile} fromGallery={false}
+        onCancel={close} onUse={file => confirmVideo(current, file)} />
+      : systemVideoCapture
       ? <MezfitBottomSheet opened label="Запись видео" lazyMount><div className="entity-discussions">
         <header className="entity-discussions__header"><Text variant="headline">Запись видео</Text>
           <IconButton icon="x" label="Отменить запись" onClick={close} /></header>
@@ -151,7 +156,10 @@ export function useEntityDiscussions(target: EntityDiscussionTarget | null,
         {nativeVideo.busy
           ? <Button rounded onClick={nativeVideo.cancel}>Отмена</Button>
           : <Button rounded onClick={() => systemVideoPicker.current?.click()}>Открыть камеру</Button>}
-        <DiscussionSystemVideoInput inputRef={systemVideoPicker} onFile={file => confirmVideo(current, file)} />
+        <DiscussionSystemVideoInput inputRef={systemVideoPicker} onFile={file => {
+          if (isNativeAndroid()) setOpened(previous => previous === current ? { ...previous, reviewFile: file } : previous);
+          else confirmVideo(current, file);
+        }} />
       </div></MezfitBottomSheet>
       : <DiscussionVideoRecorder onCancel={close} onUse={file => confirmVideo(current, file)} />
     : repository
