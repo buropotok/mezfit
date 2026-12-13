@@ -11,6 +11,8 @@ import type { LiquidPopoverItem } from '../ui/LiquidPopover';
 import { DiscussionSheet } from './DiscussionSheet';
 import { DiscussionVideoRecorder } from './DiscussionVideoRecorder';
 import { DiscussionSystemVideoInput, usesSystemDiscussionVideoCapture } from './DiscussionSystemVideoInput';
+import { isNativeAndroid } from '../platform/capacitor';
+import { useAndroidDiscussionVideoPreparation } from './useAndroidDiscussionVideoPreparation';
 import { MezfitBottomSheet } from '../ui/konsta-mezfit/BottomSheet';
 import { MezfitPopover } from '../ui/konsta-mezfit/Popover';
 import { IconButton, Text } from '../ui/primitives';
@@ -103,6 +105,7 @@ export function useEntityDiscussions(target: EntityDiscussionTarget | null,
   const canOpen = Boolean(enabled && cloud && target && onNavigationContextChange);
   const sessionMedia = discussionMediaAvailableForSession(cloud?.browserSession);
   const systemVideoCapture = Boolean(cloud?.browserSession && sessionMedia) && usesSystemDiscussionVideoCapture();
+  const nativeVideo = useAndroidDiscussionVideoPreparation(Boolean(current?.recording && systemVideoCapture && isNativeAndroid()));
   const systemVideoPicker = useRef<HTMLInputElement>(null);
   const canRecordVideo = canOpen && sessionMedia && Boolean(repository?.supportsMedia);
   const openTarget: OpenEntityDiscussion = (nextTarget, action) => {
@@ -144,7 +147,10 @@ export function useEntityDiscussions(target: EntityDiscussionTarget | null,
       ? <MezfitBottomSheet opened label="Запись видео" lazyMount><div className="entity-discussions">
         <header className="entity-discussions__header"><Text variant="headline">Запись видео</Text>
           <IconButton icon="x" label="Отменить запись" onClick={close} /></header>
-        <Button rounded onClick={() => systemVideoPicker.current?.click()}>Открыть камеру</Button>
+        {nativeVideo.message && <Text variant="footnote" role={nativeVideo.busy ? 'status' : 'alert'}>{nativeVideo.message}</Text>}
+        {nativeVideo.busy
+          ? <Button rounded onClick={nativeVideo.cancel}>Отмена</Button>
+          : <Button rounded onClick={() => systemVideoPicker.current?.click()}>Открыть камеру</Button>}
         <DiscussionSystemVideoInput inputRef={systemVideoPicker} onFile={file => confirmVideo(current, file)} />
       </div></MezfitBottomSheet>
       : <DiscussionVideoRecorder onCancel={close} onUse={file => confirmVideo(current, file)} />

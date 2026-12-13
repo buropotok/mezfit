@@ -3,6 +3,8 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { KonstaProvider } from 'konsta/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { downloadDiscussionMedia, downloadDiscussionMediaWithStatus } from '../media/discussionMediaCache';
+import * as androidPlatform from '../platform/capacitor';
+import * as androidMedia from '../platform/android-discussion-media';
 import { DiscussionVideoSaveDialog, type DiscussionVideoSaveTarget } from './DiscussionVideoSaveDialog';
 
 vi.mock('../media/discussionMediaCache', () => ({
@@ -43,6 +45,26 @@ it('reports cancellation in the dialog without starting a download', async () =>
   expect(screen.getByRole('button', { name: 'Скачать файл' })).toBeTruthy();
   expect(onClose).not.toHaveBeenCalled();
   expect(onStatus).not.toHaveBeenCalled();
+});
+
+it('confirms Android saving only after the system destination has been written', async () => {
+  const platform = vi.spyOn(androidPlatform, 'isNativeAndroid').mockReturnValue(true);
+  let saved: ((result: { saved: boolean }) => void) | undefined;
+  const save = vi.spyOn(androidMedia, 'saveAndroidDiscussionVideo').mockImplementation(() => new Promise(resolve => { saved = resolve; }));
+  try {
+    const file = new File(['video'], 'Запись.mp4', { type: 'video/mp4' });
+    const { onClose, onStatus } = open({ file });
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }));
+    expect(save).toHaveBeenCalledExactlyOnceWith(file, expect.any(AbortSignal));
+    expect(onStatus).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+    await act(async () => saved?.({ saved: true }));
+    expect(onStatus).toHaveBeenCalledExactlyOnceWith('Файл «Запись.mp4» сохранён.');
+    expect(onClose).toHaveBeenCalledOnce();
+  } finally {
+    platform.mockRestore();
+    save.mockRestore();
+  }
 });
 
 it('waits for Telegram to confirm the download request before closing', async () => {

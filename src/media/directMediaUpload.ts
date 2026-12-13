@@ -1,6 +1,8 @@
 import { getTelegramWebApp } from '../telegram';
 import { ApiError, requestBrowserDiscussionMedia } from '../api';
 import type { DiscussionPhotoPreview } from '../../shared/discussion-attachment';
+import { isNativeAndroid } from '../platform/capacitor';
+import { uploadAndroidDiscussionVideo } from '../platform/android-discussion-media';
 import { DISCUSSION_MEDIA_LIMITS_MIB, DISCUSSION_MEDIA_KEY_PATTERN, discussionMediaSenderPrefix,
   discussionMediaSizeLimit } from '../../shared/discussion-media-limits';
 
@@ -176,12 +178,14 @@ export async function uploadDirectMedia(
         throw new MediaUploadError('SIGNER_UNAVAILABLE');
       }
       stage = 'put';
-      const response = await fetch(signature.putUrl, {
-        ...request,
-        method: 'PUT',
-        headers: { 'Content-Type': contentType, 'If-None-Match': '*' },
-        body: file,
-      });
+      const response = browserSubject && isNativeAndroid() && contentType.startsWith('video/')
+        ? await uploadAndroidDiscussionVideo(file, signature.putUrl, controller.signal)
+        : await fetch(signature.putUrl, {
+          ...request,
+          method: 'PUT',
+          headers: { 'Content-Type': contentType, 'If-None-Match': '*' },
+          body: file,
+        });
       if (response.ok || (retryKey && response.status === 412)) {
         void response.body?.cancel().catch(() => undefined);
         if (response.status === 412) {
