@@ -12,11 +12,11 @@ Capacitor 8 открывает `index.html` из локального пакет
    изменениях Android-проекта или исходников, участвующих в сборке. После
    появления workflow в основной ветке его можно запустить через
    **Actions → Android debug APK → Run workflow**, выбрав ветку для сборки.
-2. Откройте успешный запуск и скачайте `mezfit-android-debug-<run_id>-<attempt>`
-   из раздела **Artifacts**. Артефакт доступен 14 дней.
-3. Распакуйте архив и откройте `app-debug.apk` на Android 7.0 (API 24) или
-   новее с обновлённым системным WebView. Установку можно выполнить также
-   с компьютера командой `adb install app-debug.apk`.
+2. Откройте успешный запуск и скачайте `mezfit-android-debug-<run_id>-<attempt>.apk`
+   из раздела **Artifacts**. Файл APK доступен 14 дней.
+3. Откройте скачанный APK на Android 7.0 (API 24) или новее с обновлённым
+   системным WebView. Для установки с компьютера передайте скачанный файл в
+   `adb install`.
 
 Сборка CI подписывается постоянным тестовым ключом для пакета `com.mezfit.app`.
 В Codespaces один раз выполните `bash scripts/configure-android-test-signing.sh`.
