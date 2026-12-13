@@ -5,6 +5,8 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { readDiscussionMedia, downloadDiscussionMedia } from '../media/discussionMediaCache';
 import { DiscussionAttachmentSaveDialog, discussionAttachmentFileName } from './DiscussionVideoSaveDialog';
 import type { MessageAttachment } from '../data/cloud/discussion-contracts';
+import * as androidPlatform from '../platform/capacitor';
+import * as androidMedia from '../platform/android-discussion-media';
 
 vi.mock('../media/discussionMediaCache', () => ({
   readDiscussionMedia: vi.fn(),
@@ -54,6 +56,26 @@ it.each([
   ] }));
   expect(onClose).toHaveBeenCalledOnce();
   expect(downloadDiscussionMedia).not.toHaveBeenCalled();
+});
+
+it('saves an Android photo to the gallery with its original MIME and file name', async () => {
+  const platform = vi.spyOn(androidPlatform, 'isNativeAndroid').mockReturnValue(true);
+  const save = vi.spyOn(androidMedia, 'saveAndroidDiscussionPhoto').mockResolvedValue({ saved: true, location: 'gallery' });
+  try {
+    const file = new File(['image'], 'Фото Mezfit.jpg', { type: 'image/jpeg' });
+    const onStatus = vi.fn(), onClose = vi.fn();
+    render(<KonstaProvider theme="ios" dark><DiscussionAttachmentSaveDialog
+      target={{ file, mediaType: 'photo' }} onClose={onClose} onStatus={onStatus} /></KonstaProvider>);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }));
+
+    await waitFor(() => expect(onStatus).toHaveBeenCalledExactlyOnceWith('Файл сохранён в галерее, в альбоме «Mezfit».'));
+    expect(save).toHaveBeenCalledExactlyOnceWith(file, expect.any(AbortSignal));
+    expect(onClose).toHaveBeenCalledOnce();
+  } finally {
+    platform.mockRestore();
+    save.mockRestore();
+  }
 });
 
 it('can retrieve a received attachment through the existing authenticated fallback on a cache miss', async () => {

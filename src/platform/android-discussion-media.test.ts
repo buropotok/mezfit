@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import { beforeEach, expect, it, vi } from 'vitest';
-import { saveAndroidDiscussionVideo, uploadAndroidDiscussionVideo } from './android-discussion-media';
+import { saveAndroidDiscussionPhoto, saveAndroidDiscussionVideo, uploadAndroidDiscussionVideo } from './android-discussion-media';
 
 const native = vi.hoisted(() => ({
-  createVideoFile: vi.fn(), appendVideoFile: vi.fn(), releaseVideoFile: vi.fn(),
+  createVideoFile: vi.fn(), createPhotoFile: vi.fn(), appendVideoFile: vi.fn(), releaseVideoFile: vi.fn(),
   putVideo: vi.fn(), saveVideo: vi.fn(),
 }));
 vi.mock('@capacitor/core', () => ({ registerPlugin: () => native }));
@@ -34,11 +34,25 @@ it('stages bounded, contiguous chunks before a fixed-length video PUT', async ()
   expect(native.releaseVideoFile).toHaveBeenCalledExactlyOnceWith({ id: 'video' });
 });
 
-it('releases the temporary file when saving is cancelled in the Android picker', async () => {
+it('releases the temporary file when Android reports that saving was cancelled', async () => {
   native.saveVideo.mockResolvedValue({ saved: false });
   await expect(saveAndroidDiscussionVideo(clip(), new AbortController().signal)).resolves.toEqual({ saved: false });
   expect(native.saveVideo).toHaveBeenCalledExactlyOnceWith({ id: 'video', name: 'Mezfit.mp4' });
   expect(native.releaseVideoFile).toHaveBeenCalledExactlyOnceWith({ id: 'video' });
+});
+
+it('stages the original photo bytes and saves them through the Android gallery bridge', async () => {
+  const file = new File([new Uint8Array([42])], 'Mezfit.jpg', { type: 'image/jpeg' });
+  native.createPhotoFile.mockResolvedValue({ id: 'photo' });
+  native.saveVideo.mockResolvedValue({ saved: true, location: 'gallery' });
+
+  await expect(saveAndroidDiscussionPhoto(file, new AbortController().signal))
+    .resolves.toEqual({ saved: true, location: 'gallery' });
+  expect(native.createPhotoFile).toHaveBeenCalledExactlyOnceWith({ size: 1, mime: 'image/jpeg' });
+  expect(native.appendVideoFile).toHaveBeenCalledExactlyOnceWith({ id: 'photo', offset: 0, data: 'Kg==' });
+  expect(native.saveVideo).toHaveBeenCalledExactlyOnceWith({ id: 'photo', name: file.name });
+  expect(native.releaseVideoFile).toHaveBeenCalledExactlyOnceWith({ id: 'photo' });
+  expect(native.putVideo).not.toHaveBeenCalled();
 });
 
 it('releases an incomplete transfer without starting a PUT', async () => {
