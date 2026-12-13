@@ -9,14 +9,17 @@ import androidx.media3.common.util.UnstableApi;
 import com.getcapacitor.Bridge;
 import com.getcapacitor.BridgeWebChromeClient;
 import java.util.Arrays;
+import java.util.function.Consumer;
 
 @UnstableApi
 final class MezfitWebChromeClient extends BridgeWebChromeClient {
     private final Bridge bridge;
+    private final Consumer<ValueCallback<Uri[]>> captureVideo;
 
-    MezfitWebChromeClient(Bridge bridge) {
+    MezfitWebChromeClient(Bridge bridge, Consumer<ValueCallback<Uri[]>> captureVideo) {
         super(bridge);
         this.bridge = bridge;
+        this.captureVideo = captureVideo;
     }
 
     private static boolean isLocalApp(Uri origin) {
@@ -34,6 +37,10 @@ final class MezfitWebChromeClient extends BridgeWebChromeClient {
         String page = view.getUrl();
         if (page == null || !isLocalApp(Uri.parse(page)) || !Arrays.asList(params.getAcceptTypes()).contains("video/*")) {
             return super.onShowFileChooser(view, callback, params);
+        }
+        if (params.isCaptureEnabled()) {
+            captureVideo.accept(callback);
+            return true;
         }
         return super.onShowFileChooser(view, result -> {
             if (result == null || result.length != 1 || result[0] == null) {

@@ -250,7 +250,8 @@ async function createDiscussionVideoPreview(source: File, duration: number, note
   }
 }
 
-async function prepareVideoFile(file: File, signal: AbortSignal, onProgress: (value: number) => void, trace: MediaPipelineTrace) {
+async function prepareVideoFile(file: File, signal: AbortSignal, onProgress: (value: number) => void, trace: MediaPipelineTrace,
+  androidCapture: boolean) {
   const hardwareAcceleration = getVideoHardwareAccelerationPreference();
   trace.fields.hardwareAccelerationMode = hardwareAcceleration;
   trace.start('analysis', 'analysisMs');
@@ -290,7 +291,9 @@ async function prepareVideoFile(file: File, signal: AbortSignal, onProgress: (va
       throw preparationError('Не удалось определить размер кадра видео.');
     }
     const type = mime.split(';', 1)[0];
-    const needsCompression = discussionVideoNeedsCompression(width, height, rate.bestGuessFrameRate, file.size, duration);
+    // The local Android camera returns an already encoded MP4 that has passed native validation.
+    const nativeMp4 = androidCapture && type === 'video/mp4';
+    const needsCompression = !nativeMp4 && discussionVideoNeedsCompression(width, height, rate.bestGuessFrameRate, file.size, duration);
     trace.fields.compressionRequired = String(needsCompression);
     if (!needsCompression) {
       const full = type === file.type ? file : new File([file], file.name, { type });
@@ -418,7 +421,7 @@ async function prepareVideoFile(file: File, signal: AbortSignal, onProgress: (va
 
 export async function prepareDiscussionVideoPair(
   source: File, accountId: string, parentSignal: AbortSignal, onProgress: (value: number | null) => void,
-  note?: DiscussionMediaDraft, trace = new MediaPipelineTrace(),
+  note?: DiscussionMediaDraft, trace = new MediaPipelineTrace(), androidCapture = false,
 ): Promise<{ file: File; metadata: DiscussionMediaDraft; thumbnail: Blob }> {
   const preparationStarted = performance.now();
   Object.assign(trace.fields, { mediaKind: note ? 'video-note' : 'video',
@@ -432,7 +435,7 @@ export async function prepareDiscussionVideoPair(
     parentSignal.throwIfAborted();
     const { file, duration } = note
       ? { file: source, duration: note.durationSeconds ?? 0 }
-      : await prepareVideoFile(source, controller.signal, onProgress, trace);
+      : await prepareVideoFile(source, controller.signal, onProgress, trace, androidCapture);
     Object.assign(trace.fields, { outputMimeType: file.type.split(';', 1)[0],
       outputSizeBytes: metric(file.size), outputDurationMs: metric(duration * 1000) });
     onProgress(null);

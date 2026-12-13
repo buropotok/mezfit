@@ -29,6 +29,8 @@ export function useAndroidDiscussionVideoPreparation(enabled: boolean) {
   if (enabled && status.state === 'error') {
     message = status.code === 'VIDEO_DURATION' ? 'Видео должно быть не длиннее 3 минут.'
       : status.code === 'VIDEO_HARDWARE_UNAVAILABLE' ? 'Аппаратный кодировщик видео недоступен. Выберите более компактный файл.'
+      : status.code === 'VIDEO_CAPTURE_PERMISSION' ? 'Разрешите Mezfit доступ к камере и микрофону в настройках Android.'
+      : status.code === 'VIDEO_CAPTURE_FAILED' ? 'Не удалось записать видео. Откройте камеру ещё раз.'
       : 'Не удалось подготовить видео. Попробуйте выбрать его ещё раз.';
   }
 

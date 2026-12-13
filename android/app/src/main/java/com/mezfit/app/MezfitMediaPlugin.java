@@ -69,6 +69,12 @@ public final class MezfitMediaPlugin extends Plugin {
         preparation.start(source, callback);
     }
 
+    void reportVideoCapture(String code) {
+        var status = new JSObject().put("state", code == null ? "idle" : "error");
+        if (code != null) status.put("code", code);
+        notifyListeners("videoPreparation", status);
+    }
+
     @PluginMethod public void cancelPreparation(PluginCall call) {
         getActivity().runOnUiThread(() -> {
             preparation.cancel();
