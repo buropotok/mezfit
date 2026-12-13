@@ -18,11 +18,13 @@ Capacitor 8 открывает `index.html` из локального пакет
    новее с обновлённым системным WebView. Установку можно выполнить также
    с компьютера командой `adb install app-debug.apk`.
 
-Сборка CI подписывается постоянным тестовым ключом `mezfit-test` для пакета
-`com.mezfit.app`. Файл PKCS#12 в Base64 и пароль берутся из Actions Secrets
-`MEZFIT_ANDROID_KEYSTORE_B64` и `MEZFIT_ANDROID_KEYSTORE_PASSWORD`. Workflow
-проверяет SHA-256 отпечаток подписанного APK и увеличивает `versionCode` по
-номеру запуска. Для установки скачивайте `mezfit-android-debug-*`.
+Сборка CI подписывается постоянным тестовым ключом для пакета `com.mezfit.app`.
+В Codespaces один раз выполните `bash scripts/configure-android-test-signing.sh`.
+При необходимости скрипт предложит подтвердить вход в GitHub по короткому коду.
+Он создаст ключ и сертификат, загрузит один Actions Secret `MEZFIT_ANDROID_SIGNING`
+и сохранит резервную копию в `~/.config/mezfit/android-test-signing`.
+Workflow проверяет SHA-256 отпечаток подписанного APK и увеличивает `versionCode`
+по номеру запуска. Для установки скачивайте `mezfit-android-debug-*`.
 
 Один раз перед переходом с APK со старой подписью дождитесь синхронизации
 данных, удалите старую сборку и установите подписанный тестовый APK. Дальше

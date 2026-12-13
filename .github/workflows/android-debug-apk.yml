@@ -120,25 +120,29 @@ jobs:
       - name: Sign and verify test APK
         shell: bash
         env:
-          KEYSTORE_B64: ${{ secrets.MEZFIT_ANDROID_KEYSTORE_B64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.MEZFIT_ANDROID_KEYSTORE_PASSWORD }}
+          MEZFIT_ANDROID_SIGNING: ${{ secrets.MEZFIT_ANDROID_SIGNING }}
         run: |
-          test -n "$KEYSTORE_B64" && test -n "$KEYSTORE_PASSWORD" || {
-            echo '::error::Configure both Mezfit Android test signing secrets.'
+          if [[ -z "$MEZFIT_ANDROID_SIGNING" ]]; then
+            echo '::error::Set up the test signing key with scripts/configure-android-test-signing.sh.'
             exit 1
-          }
+          fi
           umask 077
           work=$(mktemp -d "$RUNNER_TEMP/mezfit-signing.XXXXXX")
           trap 'rm -rf -- "$work"' EXIT
-          printf '%s' "$KEYSTORE_B64" | base64 --decode > "$work/mezfit-test.p12"
-          unset KEYSTORE_B64
+          mapfile -t signing < <(printf '%s\n' "${MEZFIT_ANDROID_SIGNING%$'\n'}")
+          unset MEZFIT_ANDROID_SIGNING
+          if [[ "${#signing[@]}" != 2 || -z "${signing[0]}" || -z "${signing[1]}" ]]; then
+            echo '::error::Invalid test signing bundle. Use scripts/configure-android-test-signing.sh.'
+            exit 1
+          fi
+          printf '%s' "${signing[0]}" | base64 --decode > "$work/key.pk8"
+          printf '%s' "${signing[1]}" | base64 --decode > "$work/certificate.der"
+          unset signing
           tools="$ANDROID_HOME/build-tools/35.0.0"
           "$tools/zipalign" -P 16 -f 4 "$RUNNER_TEMP/mezfit-signing-input/mezfit-unsigned.apk" "$work/aligned.apk"
-          "$tools/apksigner" sign --ks "$work/mezfit-test.p12" --ks-type PKCS12 \
-            --ks-key-alias mezfit-test --ks-pass env:KEYSTORE_PASSWORD \
+          "$tools/apksigner" sign --key "$work/key.pk8" --cert "$work/certificate.der" \
             --out "$RUNNER_TEMP/app-debug.apk" "$work/aligned.apk"
-          expected=$(keytool -exportcert -storetype PKCS12 -keystore "$work/mezfit-test.p12" \
-            -alias mezfit-test -storepass:env KEYSTORE_PASSWORD | sha256sum | cut -d ' ' -f 1)
+          expected=$(sha256sum "$work/certificate.der" | cut -d ' ' -f 1)
           verified=$("$tools/apksigner" verify --print-certs "$RUNNER_TEMP/app-debug.apk")
           actual=$(awk -F ': ' '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print $2}' <<< "$verified")
           test "$actual" = "$expected"
