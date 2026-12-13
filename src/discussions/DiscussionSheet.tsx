@@ -149,7 +149,7 @@ function OpenDiscussion({ repository, threadId, anchor, focusMessageId, onClose,
   const sessionMedia = discussionMediaAvailableForSession(browserSession);
   const browserMedia = Boolean(browserSession && sessionMedia);
   const systemVideoCapture = browserMedia && usesSystemDiscussionVideoCapture();
-  const supportsMedia = sessionMedia && repository.supportsMedia;
+  const supportsMedia = sessionMedia && repository.supportsMedia === true;
   const androidVideo = browserMedia && isNativeAndroid();
   const nativeVideo = useAndroidDiscussionVideoPreparation(androidVideo && supportsMedia && !readOnly);
   const media = useDiscussionMedia(repository, draft, !readOnly && sessionMedia, browserMedia);
