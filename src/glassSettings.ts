@@ -1,5 +1,4 @@
 import { GLASS_PRESETS, type GlassPresetName } from './ui/glassMaterial';
-import { MEZFIT_NAVBAR_GLASS_PRESET } from './ui/mezfitNavbarConfig';
 
 export const GLASS_BLUR_MIN = 0;
 export const GLASS_BLUR_MAX = 30;
@@ -24,10 +23,10 @@ export function resolveGlassPresetBlur(preset: GlassPresetName): number {
   return GLASS_PRESETS[preset].blur;
 }
 
-export const DEFAULT_GLASS_SETTINGS: Readonly<GlassSettings> = Object.freeze({
-  preset: MEZFIT_NAVBAR_GLASS_PRESET,
+export const DEFAULT_GLASS_SETTINGS: Readonly<Required<GlassSettings>> = Object.freeze({
+  preset: 'liquidConvex',
   optics: false,
-  blur: resolveGlassPresetBlur(MEZFIT_NAVBAR_GLASS_PRESET),
+  blur: 3,
 });
 
 const GLASS_SETTINGS_STORAGE_KEY = 'mezfit.glassSettings';
@@ -45,16 +44,17 @@ export function loadGlassSettings(storage: Pick<Storage, 'getItem'>): GlassSetti
     const preset = Reflect.get(parsed, 'preset');
     const optics = Reflect.get(parsed, 'optics');
     const blur = Reflect.get(parsed, 'blur');
-    const resolvedPreset = isGlassPresetName(preset) ? preset : DEFAULT_GLASS_SETTINGS.preset;
+    const savedPreset = isGlassPresetName(preset) ? preset : undefined;
+    const fallbackBlur = savedPreset ? resolveGlassPresetBlur(savedPreset) : DEFAULT_GLASS_SETTINGS.blur;
     const resolvedBlur = typeof blur === 'number'
       && Number.isFinite(blur)
       && blur >= GLASS_BLUR_MIN
       && blur <= GLASS_BLUR_MAX
       ? blur
-      : resolveGlassPresetBlur(resolvedPreset);
+      : fallbackBlur;
 
     return {
-      preset: resolvedPreset,
+      preset: savedPreset ?? DEFAULT_GLASS_SETTINGS.preset,
       optics: typeof optics === 'boolean' ? optics : DEFAULT_GLASS_SETTINGS.optics,
       blur: resolvedBlur,
     };
