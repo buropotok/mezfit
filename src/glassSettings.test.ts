@@ -8,6 +8,10 @@ import {
 } from './glassSettings';
 
 describe('glassSettings', () => {
+  it('starts with Liquid Convex, 3px blur and optics off when no settings are saved', () => {
+    expect(loadGlassSettings({ getItem: () => null })).toEqual({ preset: 'liquidConvex', blur: 3, optics: false });
+  });
+
   it('loads a valid persisted preset, optics and blur value', () => {
     const storage = {
       getItem: vi.fn(() => JSON.stringify({ preset: 'clear', optics: true, blur: 18 })),
