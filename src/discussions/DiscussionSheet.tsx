@@ -38,6 +38,8 @@ import { DiscussionAnnotationEditor, type AnnotationExit } from './DiscussionAnn
 import { DiscussionMediaStage } from './DiscussionMediaStage';
 import { DiscussionPhotoPreview } from './DiscussionPhotoPreview';
 import { DiscussionVideoRecorder } from './DiscussionVideoRecorder';
+import { DiscussionVideoFileReview } from './DiscussionVideoFileReview';
+import { discussionMediaInputMime } from './discussion-media-file';
 import { DiscussionSystemVideoInput, usesSystemDiscussionVideoCapture } from './DiscussionSystemVideoInput';
 import { isNativeAndroid } from '../platform/capacitor';
 import { useAndroidDiscussionVideoPreparation } from './useAndroidDiscussionVideoPreparation';
@@ -202,6 +204,8 @@ function OpenDiscussion({ repository, threadId, anchor, focusMessageId, onClose,
   const [attachmentsOpen, setAttachmentsOpen] = useState(false);
   const [attachmentsPresented, setAttachmentsPresented] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(false);
+  const [videoReview, setVideoReview] = useState<{ file: File; fromGallery: boolean } | null>(null);
+  const videoEditing = cameraOpen || Boolean(videoReview);
   const mediaBusy = media.sendingPhotos || (media.phase !== 'idle' && media.phase !== 'failed');
   const photosSelected = media.photos.length > 0;
   const previewingPhotos = photosSelected && !media.sendingPhotos;
@@ -249,7 +253,7 @@ function OpenDiscussion({ repository, threadId, anchor, focusMessageId, onClose,
   const fullscreenButton = fullscreenUrl && <IconButton icon={mediaFullscreen ? 'arrows-minimize' : 'arrows-maximize'}
     label={mediaFullscreen ? 'Выйти из полноэкранного режима' : 'Во весь экран'}
     onClick={() => setFullscreenSource(mediaFullscreen ? null : fullscreenUrl)} />;
-  const mediaSurfaceOpen = previewing || Boolean(viewer || annotation) || cameraOpen;
+  const mediaSurfaceOpen = previewing || Boolean(viewer || annotation) || videoEditing;
   const [editText, setEditText] = useState('');
   const [editId, setEditId] = useState<string | null>(null);
   const replyId = editId ? null : draft.replyId;
@@ -270,7 +274,7 @@ function OpenDiscussion({ repository, threadId, anchor, focusMessageId, onClose,
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [mediaMode, setMediaMode] = useState<'microphone' | 'camera'>('microphone');
-  const canCompose = !readOnly && !cameraOpen && !busy && !mediaBusy && !outgoing && draft.ready && Boolean(state.title) && !state.error;
+  const canCompose = !readOnly && !videoEditing && !busy && !mediaBusy && !outgoing && draft.ready && Boolean(state.title) && !state.error;
   const actionMode = lockedRecording || editId !== null || mediaPresent || !sessionMedia || Boolean(text.trim()) ? 'send' : mediaMode;
   const [syncState, setSyncState] = useState<DiscussionSyncState | null>(null);
   const [receipts, setReceipts] = useState<DiscussionReceiptSnapshot>({ confirmedIds: [], recipientReadThrough: [] });
@@ -397,6 +401,7 @@ function OpenDiscussion({ repository, threadId, anchor, focusMessageId, onClose,
   back.current = () => {
     ++viewerRequest.current;
     if (savingAttachment) { setSavingAttachment(null); updateNavigation(); return; }
+    if (videoReview) { setVideoReview(null); updateNavigation(); return; }
     if (cameraOpen) { setCameraOpen(false); updateNavigation(); return; }
     if (showWebViewUpdate) { videoNote.dismissUnsupportedFormat(); updateNavigation(); return; }
     if (attachmentsOpen) { setAttachmentsOpen(false); updateNavigation(); return; }
@@ -593,7 +598,7 @@ function OpenDiscussion({ repository, threadId, anchor, focusMessageId, onClose,
     setViewing({ messageId, attachmentId: position.attachmentId, startAt: position.seconds, source, original });
   });
   const submit = () => {
-    if (session.snapshot().deletion || cameraOpen || pending.current || mediaBusy || outgoing) return;
+    if (session.snapshot().deletion || videoEditing || pending.current || mediaBusy || outgoing) return;
     if (!editId && photosSelected) { void media.sendPhotos(); return; }
     if (!editId && mediaPresent) { void media.send(); return; }
     void run(async () => {
@@ -715,7 +720,9 @@ function OpenDiscussion({ repository, threadId, anchor, focusMessageId, onClose,
   const pickAttachment = (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.currentTarget.files?.[0];
     event.currentTarget.value = '';
-    if (file) void media.choose(file);
+    if (!file || session.snapshot().deletion || pending.current) return;
+    if (androidVideo && discussionMediaInputMime(file)?.startsWith('video/')) setVideoReview({ file, fromGallery: true });
+    else void media.choose(file);
   };
   const canAttach = canCompose && !voiceComposer && !circleInProgress && !mediaPresent && !editId;
   const pickPhotos = (event: ChangeEvent<HTMLInputElement>) => {
@@ -958,11 +965,16 @@ function OpenDiscussion({ repository, threadId, anchor, focusMessageId, onClose,
         setCameraOpen(false);
         void media.choose(file);
       }} />}
+    {!readOnly && videoReview && <DiscussionVideoFileReview file={videoReview.file} fromGallery={videoReview.fromGallery}
+      onCancel={() => setVideoReview(null)} onUse={file => {
+        setVideoReview(null);
+        if (!session.snapshot().deletion && !pending.current) void media.choose(file, { androidCapture: androidVideo });
+      }} />}
     {state.deletion === 'peer' && <div className="discussion-thread__read-only" role="status">
       <Badge color="yellow"><Text variant="headline">Собеседник удалил чат</Text></Badge>
     </div>}
     {!readOnly && <>
-    <div className="discussion-composer-context" ref={context} inert={Boolean(viewer || annotation) || cameraOpen || mediaFullscreen}
+    <div className="discussion-composer-context" ref={context} inert={Boolean(viewer || annotation) || videoEditing || mediaFullscreen}
       data-previewing={previewing || undefined} style={{ bottom: composerHeight }}>
       {receiptError && <><Text variant="footnote" role="alert">Не удалось обновить статусы прочтения</Text>
         <Button rounded onClick={() => setReceiptRetry(value => value + 1)}>Повторить обновление статусов</Button></>}
@@ -1026,11 +1038,13 @@ function OpenDiscussion({ repository, threadId, anchor, focusMessageId, onClose,
       <input type="file" hidden multiple ref={photoPicker} accept={DISCUSSION_MEDIA_ACCEPT.split(',').filter(type => type.startsWith('image/')).join(',')}
         onChange={pickPhotos} />
       {systemVideoCapture && <DiscussionSystemVideoInput inputRef={systemVideoPicker} onFile={file => {
-        if (canAttach && !session.snapshot().deletion && !pending.current) void media.choose(file, { androidCapture: androidVideo });
+        if (!canAttach || session.snapshot().deletion || pending.current) return;
+        if (androidVideo) setVideoReview({ file, fromGallery: false });
+        else void media.choose(file);
       }} />}
     </>}
     {browserSession && !sessionMedia && <Text variant="caption" tone="muted">Вложения доступны через Telegram.</Text>}
-    <div className="discussion-composer" ref={composer} inert={Boolean(viewer || annotation) || cameraOpen || mediaFullscreen} data-previewing={previewing || undefined}>
+    <div className="discussion-composer" ref={composer} inert={Boolean(viewer || annotation) || videoEditing || mediaFullscreen} data-previewing={previewing || undefined}>
       <GlassSurface ref={addSurface} className="discussion-composer__button discussion-composer__button--add" {...material}
         shape="capsule" wrapContent={false} style={{ visibility: !voiceComposer && attachmentsPresented ? 'hidden' : undefined }}>
         {voiceComposer || circleInProgress || circleDraft

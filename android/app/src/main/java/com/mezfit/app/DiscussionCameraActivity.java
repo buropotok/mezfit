@@ -10,10 +10,13 @@ import android.media.MediaExtractor;
 import android.media.MediaFormat;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.util.Range;
 import android.view.Gravity;
+import android.view.View;
 import android.view.ViewGroup.LayoutParams;
 import android.widget.FrameLayout;
+import android.widget.Chronometer;
 import android.widget.ImageButton;
 import android.widget.ImageView;
 import androidx.activity.OnBackPressedCallback;
@@ -64,6 +67,7 @@ public final class DiscussionCameraActivity extends AppCompatActivity {
         });
     private PreviewView preview;
     private ImageButton recordButton;
+    private Chronometer recordingTime;
     private VideoCapture<Recorder> capture;
     private Recording recording;
     private boolean closing;
@@ -98,6 +102,7 @@ public final class DiscussionCameraActivity extends AppCompatActivity {
             if (recording == null) startRecording();
             else {
                 recordButton.setEnabled(false);
+                recordingTime.stop();
                 recording.stop();
             }
         });
@@ -114,6 +119,16 @@ public final class DiscussionCameraActivity extends AppCompatActivity {
         FrameLayout.LayoutParams closeLayout = new FrameLayout.LayoutParams(dp(48), dp(48), Gravity.TOP | Gravity.START);
         closeLayout.setMargins(dp(16), dp(12), dp(16), 0);
         controls.addView(close, closeLayout);
+
+        recordingTime = new Chronometer(this);
+        recordingTime.setTextAppearance(android.R.style.TextAppearance_Material_Small);
+        recordingTime.setTextColor(Color.WHITE);
+        recordingTime.setGravity(Gravity.CENTER);
+        recordingTime.setBackground(circle(0xB3000000, false));
+        recordingTime.setVisibility(View.GONE);
+        FrameLayout.LayoutParams timerLayout = new FrameLayout.LayoutParams(dp(80), dp(40), Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        timerLayout.topMargin = dp(16);
+        controls.addView(recordingTime, timerLayout);
         screen.addView(controls, new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
         ViewCompat.setOnApplyWindowInsetsListener(controls, (view, insets) -> {
             var safe = insets.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
@@ -213,10 +228,14 @@ public final class DiscussionCameraActivity extends AppCompatActivity {
 
     private void onRecordingEvent(File output, VideoRecordEvent event) {
         if (event instanceof VideoRecordEvent.Start && !closing) {
+            recordingTime.setBase(SystemClock.elapsedRealtime());
+            recordingTime.setVisibility(View.VISIBLE);
+            recordingTime.start();
             setRecordingIndicator(true);
             recordButton.setEnabled(true);
         }
         if (!(event instanceof VideoRecordEvent.Finalize)) return;
+        recordingTime.stop();
         recording = null;
         if (closing) {
             output.delete();
@@ -269,6 +288,7 @@ public final class DiscussionCameraActivity extends AppCompatActivity {
 
     private void cancel() {
         closing = true;
+        recordingTime.stop();
         if (recording != null) {
             recording.close();
             recording = null;

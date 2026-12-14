@@ -13,12 +13,10 @@ import java.util.function.Consumer;
 
 @UnstableApi
 final class MezfitWebChromeClient extends BridgeWebChromeClient {
-    private final Bridge bridge;
     private final Consumer<ValueCallback<Uri[]>> captureVideo;
 
     MezfitWebChromeClient(Bridge bridge, Consumer<ValueCallback<Uri[]>> captureVideo) {
         super(bridge);
-        this.bridge = bridge;
         this.captureVideo = captureVideo;
     }
 
@@ -42,18 +40,7 @@ final class MezfitWebChromeClient extends BridgeWebChromeClient {
             captureVideo.accept(callback);
             return true;
         }
-        return super.onShowFileChooser(view, result -> {
-            if (result == null || result.length != 1 || result[0] == null) {
-                callback.onReceiveValue(null);
-                return;
-            }
-            var handle = bridge.getPlugin("MezfitMedia");
-            if (handle == null || !(handle.getInstance() instanceof MezfitMediaPlugin)) {
-                callback.onReceiveValue(null);
-                return;
-            }
-            ((MezfitMediaPlugin) handle.getInstance()).prepareVideo(result[0], callback);
-        }, params);
+        return super.onShowFileChooser(view, callback, params);
     }
 
     @Override

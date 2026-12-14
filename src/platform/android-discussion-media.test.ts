@@ -1,12 +1,16 @@
 // @vitest-environment jsdom
 import { beforeEach, expect, it, vi } from 'vitest';
-import { saveAndroidDiscussionPhoto, saveAndroidDiscussionVideo, uploadAndroidDiscussionVideo } from './android-discussion-media';
+import { prepareAndroidDiscussionVideo, saveAndroidDiscussionPhoto, saveAndroidDiscussionVideo,
+  uploadAndroidDiscussionVideo } from './android-discussion-media';
 
 const native = vi.hoisted(() => ({
   createVideoFile: vi.fn(), createPhotoFile: vi.fn(), appendVideoFile: vi.fn(), releaseVideoFile: vi.fn(),
   putVideo: vi.fn(), saveVideo: vi.fn(),
+  createVideoSource: vi.fn(), prepareVideo: vi.fn(),
 }));
-vi.mock('@capacitor/core', () => ({ registerPlugin: () => native }));
+vi.mock('@capacitor/core', () => ({ registerPlugin: () => native,
+  Capacitor: { convertFileSrc: () => 'https://localhost/_capacitor_content_/prepared' },
+}));
 
 const chunkBytes = 192 * 1024;
 const url = 'https://storage.yandexcloud.net/mezfit-comm-poc-20261106/mvp-media/' + 'a'.repeat(64);
@@ -60,4 +64,23 @@ it('releases an incomplete transfer without starting a PUT', async () => {
   await expect(uploadAndroidDiscussionVideo(clip(), url, new AbortController().signal)).rejects.toThrow('Cannot stage video chunk');
   expect(native.putVideo).not.toHaveBeenCalled();
   expect(native.releaseVideoFile).toHaveBeenCalledExactlyOnceWith({ id: 'video' });
+});
+
+it('passes the chosen timestamps to a single native export and returns its MP4', async () => {
+  const file = new File(['original'], 'source.mov', { type: 'video/quicktime' });
+  native.createVideoSource.mockResolvedValue({ id: 'source' });
+  native.prepareVideo.mockResolvedValue({ uri: 'content://com.mezfit.app.fileprovider/prepared.mp4' });
+  const response = new Response();
+  vi.spyOn(response, 'blob').mockResolvedValue(new Blob(['prepared']));
+  const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(response);
+  const { signal } = new AbortController();
+  try {
+    await expect(prepareAndroidDiscussionVideo(file, { start: 1.25, end: 4.5 }, signal)).resolves.toMatchObject({
+      name: 'Видео.mp4', type: 'video/mp4', size: 8,
+    });
+    expect(native.createVideoSource).toHaveBeenCalledExactlyOnceWith({ size: 8, mime: 'video/quicktime' });
+    expect(native.prepareVideo).toHaveBeenCalledExactlyOnceWith({ id: 'source', startMs: 1250, endMs: 4500 });
+    expect(fetch).toHaveBeenCalledExactlyOnceWith('https://localhost/_capacitor_content_/prepared', { signal });
+    expect(native.releaseVideoFile).toHaveBeenCalledExactlyOnceWith({ id: 'source' });
+  } finally { fetch.mockRestore(); }
 });

@@ -8,7 +8,6 @@ import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
-import android.webkit.ValueCallback;
 import androidx.core.content.FileProvider;
 import androidx.media3.common.Effect;
 import androidx.media3.common.MediaItem;
@@ -36,11 +35,13 @@ import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.Executor;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
 @UnstableApi
 final class AndroidVideoPreparation {
     static final long MAX_BYTES = 250 * 1024 * 1024L;
+    static final long MAX_SOURCE_BYTES = 1024 * 1024 * 1024L;
     private static final long MAX_DURATION_MS = 180_000;
     private static final int TARGET_BITRATE = 2_000_000;
     private static final long CACHE_LIFETIME_MS = 24 * 60 * 60 * 1000L;
@@ -60,25 +61,29 @@ final class AndroidVideoPreparation {
 
     private static final class Request {
         final Uri source;
-        final ValueCallback<Uri[]> callback;
+        final long startMs;
+        final Long endMs;
+        final BiConsumer<Uri, String> callback;
         File output;
         Transformer transformer;
         Runnable watchdog;
         long sourceBytes = -1;
 
-        Request(Uri source, ValueCallback<Uri[]> callback) {
+        Request(Uri source, long startMs, Long endMs, BiConsumer<Uri, String> callback) {
             this.source = source;
+            this.startMs = startMs;
+            this.endMs = endMs;
             this.callback = callback;
         }
     }
 
-    private record Video(int width, int height, int frameRate, int bitRate, boolean compactMp4, long sizeBytes) {}
+    private record Video(int width, int height, int frameRate, int bitRate, long durationMs, long sizeBytes) {}
 
     private static final class DurationLimit extends IOException {}
 
-    void start(Uri uri, ValueCallback<Uri[]> callback) {
+    void start(Uri uri, long startMs, Long endMs, BiConsumer<Uri, String> callback) {
         if (current != null) cancel();
-        Request request = new Request(uri, callback);
+        Request request = new Request(uri, startMs, endMs, callback);
         current = request;
         request.watchdog = () -> abort(request, "VIDEO_EXPORT");
         main.postDelayed(request.watchdog, PREPARATION_TIMEOUT_MS);
@@ -86,11 +91,12 @@ final class AndroidVideoPreparation {
         io.execute(() -> {
             try {
                 Video video = inspect(uri);
+                long actualEnd = endMs == null ? video.durationMs() : Math.min(endMs, video.durationMs());
+                if (startMs < 0 || actualEnd <= startMs || actualEnd - startMs > MAX_DURATION_MS) throw new DurationLimit();
                 main.post(() -> {
                     if (current != request) return;
                     request.sourceBytes = video.sizeBytes();
-                    if (video.compactMp4()) finish(request, uri, null, null);
-                    else encode(request, video);
+                    encode(request, video, actualEnd);
                 });
             } catch (DurationLimit ex) {
                 main.post(() -> finish(request, null, "VIDEO_DURATION", null));
@@ -120,12 +126,12 @@ final class AndroidVideoPreparation {
         int width;
         int height;
         int bitRate;
-        String container;
+        long duration;
         MediaMetadataRetriever metadata = new MediaMetadataRetriever();
         try {
             metadata.setDataSource(context, uri);
-            long duration = Long.parseLong(metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION));
-            if (duration <= 0 || duration > MAX_DURATION_MS) throw new DurationLimit();
+            duration = Long.parseLong(metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION));
+            if (duration <= 0) throw new IOException("Invalid video duration");
             width = Integer.parseInt(metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH));
             height = Integer.parseInt(metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT));
             String rotation = metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION);
@@ -136,14 +142,12 @@ final class AndroidVideoPreparation {
             }
             String rate = metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITRATE);
             bitRate = rate == null ? 0 : Integer.parseInt(rate);
-            container = context.getContentResolver().getType(uri);
         } finally {
             metadata.release();
         }
         if (width <= 0 || height <= 0) throw new IOException("Missing video dimensions");
 
         String videoMime = null;
-        boolean compatibleAudio = true;
         int frameRate = 0;
         MediaExtractor extractor = new MediaExtractor();
         try {
@@ -159,23 +163,19 @@ final class AndroidVideoPreparation {
                         catch (ClassCastException ex) { frameRate = 0; }
                     }
                 }
-                if (type.startsWith("audio/") && !MimeTypes.AUDIO_AAC.equals(type)) compatibleAudio = false;
             }
         } finally {
             extractor.release();
         }
         if (videoMime == null) throw new IOException("Missing video track");
-        boolean compact = "video/mp4".equals(container) && MimeTypes.VIDEO_H264.equals(videoMime)
-            && compatibleAudio && Math.max(width, height) <= 1280 && Math.min(width, height) <= 720
-            && frameRate > 0 && frameRate <= 30 && bitRate > 0 && bitRate <= TARGET_BITRATE;
         long size = -1;
         try (var source = context.getContentResolver().openAssetFileDescriptor(uri, "r")) {
             if (source != null) size = source.getLength();
         } catch (IOException ignored) { /* Remote providers may not advertise a length. */ }
-        return new Video(width, height, frameRate, bitRate, compact, size);
+        return new Video(width, height, frameRate, bitRate, duration, size);
     }
 
-    private void encode(Request request, Video video) {
+    private void encode(Request request, Video video, long actualEnd) {
         try {
             var encoders = ImmutableList.copyOf(EncoderUtil.getSupportedEncoders(MimeTypes.VIDEO_H264).stream()
                 .filter(encoder -> EncoderUtil.isHardwareAccelerated(encoder, MimeTypes.VIDEO_H264)).iterator());
@@ -226,7 +226,13 @@ final class AndroidVideoPreparation {
                         finish(request, null, "VIDEO_EXPORT", null);
                     }
                 }).build();
-            var media = new EditedMediaItem.Builder(MediaItem.fromUri(request.source))
+            var input = new MediaItem.Builder().setUri(request.source);
+            if (request.startMs > 0 || actualEnd < video.durationMs()) {
+                var clip = new MediaItem.ClippingConfiguration.Builder().setStartPositionMs(request.startMs);
+                if (actualEnd < video.durationMs()) clip.setEndPositionMs(actualEnd);
+                input.setClippingConfiguration(clip.build());
+            }
+            var media = new EditedMediaItem.Builder(input.build())
                 .setEffects(new Effects(Collections.emptyList(), effects)).build();
             var composition = new Composition.Builder(new EditedMediaItemSequence.Builder(media).build())
                 .setHdrMode(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL).build();
@@ -258,6 +264,6 @@ final class AndroidVideoPreparation {
             Log.i("MezfitVideo", "Encoder " + encoder + ", input bytes " + request.sourceBytes + ", output bytes " + size);
         }
         status.accept(state);
-        request.callback.onReceiveValue(result == null ? null : new Uri[] { result });
+        request.callback.accept(result, error);
     }
 }
