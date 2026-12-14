@@ -106,6 +106,8 @@ jobs:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    env:
+      SIGNED_APK_NAME: mezfit-android-debug-${{ github.run_id }}-${{ github.run_attempt }}.apk
     steps:
       - uses: actions/setup-java@v4
         with:
@@ -139,17 +141,18 @@ jobs:
           printf '%s' "${signing[1]}" | base64 --decode > "$work/certificate.der"
           unset signing
           tools="$ANDROID_HOME/build-tools/35.0.0"
+          signed_apk="$RUNNER_TEMP/$SIGNED_APK_NAME"
           "$tools/zipalign" -P 16 -f 4 "$RUNNER_TEMP/mezfit-signing-input/mezfit-unsigned.apk" "$work/aligned.apk"
           "$tools/apksigner" sign --key "$work/key.pk8" --cert "$work/certificate.der" \
-            --out "$RUNNER_TEMP/app-debug.apk" "$work/aligned.apk"
+            --out "$signed_apk" "$work/aligned.apk"
           expected=$(sha256sum "$work/certificate.der" | cut -d ' ' -f 1)
-          verified=$("$tools/apksigner" verify --print-certs "$RUNNER_TEMP/app-debug.apk")
+          verified=$("$tools/apksigner" verify --print-certs "$signed_apk")
           actual=$(awk -F ': ' '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print $2}' <<< "$verified")
           test "$actual" = "$expected"
           echo "Test APK certificate SHA-256: $actual"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: mezfit-android-debug-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/app-debug.apk
+          path: ${{ runner.temp }}/${{ env.SIGNED_APK_NAME }}
+          archive: false
           if-no-files-found: error
           retention-days: 14
