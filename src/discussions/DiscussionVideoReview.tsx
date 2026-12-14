@@ -16,7 +16,7 @@ function videoTime(seconds: number) {
 }
 
 export function DiscussionVideoReview({ clip, onUse, onRetake, onTrimFallback, prepare, profile = 'portrait', confirmStyle, retakeStyle }: {
-  clip: Pick<VideoNoteRecording, 'blob' | 'mimeType'>;
+  clip: Omit<VideoNoteRecording, 'durationMs'> & { durationMs?: VideoNoteRecording['durationMs'] };
   onUse: (file: File) => void;
   onRetake?: () => void;
   onTrimFallback?: (message: string) => void;
