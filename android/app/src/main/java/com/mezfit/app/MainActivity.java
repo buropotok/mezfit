@@ -32,6 +32,7 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(MezfitAuthPlugin.class);
         registerPlugin(MezfitMediaPlugin.class);
+        registerPlugin(MezfitUpdatePlugin.class);
         super.onCreate(savedInstanceState);
         if (getBridge() != null) {
             getBridge().getWebView().setWebChromeClient(new MezfitWebChromeClient(getBridge(), this::openDiscussionCamera));

@@ -54,6 +54,7 @@ import { VideoNoteModule } from './VideoNoteModule';
 import { VideoRecordingFormatControl } from './VideoRecordingFormatControl';
 import { VideoHardwareAccelerationControl } from './VideoHardwareAccelerationControl';
 import { VoiceMessageModule } from './VoiceMessageModule';
+import { AndroidUpdateSettings } from './AndroidUpdateSettings';
 import './settings-page.css';
 
 // Loaded only when Settings → Modules is opened; Recharts stays out of the app startup bundle.
@@ -416,6 +417,7 @@ export function SettingsPage({
   if (!modulesOpen && !glassSettingsOpen && !typographySettingsOpen && !backgroundSettingsOpen && !screenDiagnosticsOpen && !browserDexieOpen && !syncHistoryOpen && !resistanceBandsOpen && !dataResetOpen) {
     return (
       <section className="settings-page" aria-label="Настройки">
+        <AndroidUpdateSettings glassBlur={effectiveGlassBlur} />
         <GlassSurface component="section" wrapContent={false} preset="modalTuned" optics={false} blur={effectiveGlassBlur} shape={{ radius: 16 }} className="settings-page__diagnostics-entry">
           <Text variant="title">Диагностика экрана</Text>
           <Text variant="footnote" tone="muted">Размеры, плотность пикселей и масштаб Telegram WebView.</Text>
