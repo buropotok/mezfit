@@ -175,6 +175,7 @@ jobs:
           artifact-ids: ${{ needs.sign-test-apk.outputs.artifact-id }}
           path: ${{ runner.temp }}/mezfit-signed
           merge-multiple: true
+          skip-decompress: true
       - name: Publish signed update
         shell: bash
         env:
