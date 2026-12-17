@@ -1,0 +1,398 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#183e32">
+  <meta name="description" content="Выберите свои позиции из чека Lion’s Head, укажите количество и долю — сумма посчитается автоматически.">
+  <title>Мой счёт — Lion’s Head</title>
+  <style>
+    :root{color-scheme:light;--green:#183e32;--green-soft:#eaf1ec;--paper:#f7f5ef;--ink:#202c25;--muted:#69746b;--line:#e4e6df;--white:#fff;--gold:#ab7b36}
+    *{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.5 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}button,input,select{font:inherit}button{cursor:pointer}button,input,select{touch-action:manipulation}button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible{outline:3px solid #b5813e;outline-offset:3px}button:disabled{opacity:.35;cursor:default}button{color:inherit}svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}.shell{max-width:760px;margin:auto;padding:28px 20px 162px}.brand{display:flex;align-items:center;gap:11px;color:var(--green)}.brand-mark{background:var(--green);color:#fff;font:700 17px Georgia,serif;width:42px;height:42px;display:grid;place-items:center;border-radius:50%;border:3px double #d6bd85}.brand strong{font:600 16px Georgia,serif;letter-spacing:.5px}.brand small{display:block;color:var(--muted);font-size:11px;letter-spacing:1.5px;text-transform:uppercase}.hero{padding:27px 0 23px}.eyebrow{font-size:11px;letter-spacing:1.8px;font-weight:700;color:var(--gold);text-transform:uppercase}h1{font:500 clamp(32px,7vw,44px)/1.15 Georgia,"Times New Roman",serif;letter-spacing:-.7px;margin:9px 0 12px}.intro{margin:0;max-width:460px;color:var(--muted)}.receipt-meta{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:15px 0 19px;border-top:1px solid var(--line);font-size:13px}.receipt-meta strong{color:var(--green);font-size:16px;white-space:nowrap}.toolbar{background:var(--white);border:1px solid var(--line);border-radius:16px;padding:14px;margin-bottom:18px}.search-wrap{position:relative}.search-wrap svg{position:absolute;left:12px;top:12px;color:var(--muted)}#search{background:#f6f7f3;border:1px solid transparent;border-radius:10px;width:100%;height:44px;padding:0 12px 0 40px;color:var(--ink);font-size:16px}.tabs{display:flex;gap:6px;overflow-x:auto;padding:13px 0 1px}.tab{border:0;background:transparent;border-radius:8px;padding:8px 13px;color:var(--muted);font-size:13px;white-space:nowrap;min-height:40px}.tab[aria-pressed=true]{background:var(--green);color:white}.list-heading{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;gap:10px}.list-heading h2{font-size:13px;font-weight:600;color:var(--muted);margin:0}.actions{display:flex;gap:5px}.text-button{background:none;border:0;padding:9px 7px;font-size:12px;font-weight:600;color:var(--green);min-height:40px}.text-button.reset{color:var(--muted)}.items{display:grid;gap:9px}.item{background:var(--white);border:1px solid var(--line);border-radius:13px;overflow:hidden}.item.selected{border-color:#9bb6a5;background:#fdfefd}.item-main{padding:15px 14px;display:grid;grid-template-columns:24px minmax(0,1fr) auto;align-items:start;gap:11px}.check{margin:3px 0 0;width:21px;height:21px;accent-color:var(--green);cursor:pointer}.item-name{font-weight:550;display:block;cursor:pointer;line-height:1.4}.item-meta{font-size:12px;color:var(--muted);margin-top:5px}.item-price{font-weight:650;font-size:14px;white-space:nowrap;text-align:right}.item-price small{display:block;font-weight:400;font-size:11px;color:var(--muted);margin-top:5px}.item-controls{border-top:1px solid #e8eee8;margin:0 14px;padding:12px 0 14px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.item-controls[hidden]{display:none}.control-group{display:flex;align-items:center;gap:8px}.control-label{font-size:12px;color:var(--muted)}.stepper{display:flex;align-items:center;border:1px solid var(--line);background:#fff;border-radius:9px;overflow:hidden}.stepper button{border:0;background:none;width:38px;height:38px;font-size:21px;color:var(--green)}.stepper output{min-width:28px;text-align:center;font-size:14px;font-weight:600}.share-select{border:1px solid var(--line);border-radius:8px;background:#fff;height:40px;padding:0 25px 0 10px;max-width:145px;font-size:13px;color:var(--green)}.custom-share{width:58px;height:40px;border:1px solid var(--line);border-radius:8px;padding:5px;font-size:16px}.service-note{font-size:12px;color:var(--muted);margin:14px 2px 0}.empty{padding:34px 20px;text-align:center;color:var(--muted)}.privacy{display:flex;gap:7px;align-items:start;color:var(--muted);font-size:12px;margin:22px 2px 0}.privacy svg{flex-shrink:0;width:16px;height:16px;margin-top:1px}.bottom{position:fixed;bottom:0;left:0;right:0;background:#fff;border-top:1px solid var(--line);padding:16px 20px calc(14px + env(safe-area-inset-bottom));box-shadow:0 -8px 35px #183e3207}.bottom-inner{max-width:720px;margin:auto;display:flex;justify-content:space-between;align-items:center;gap:15px}.total-label{font-size:12px;color:var(--muted)}.total-value{font-size:29px;font-weight:700;letter-spacing:-.7px;line-height:1.25;color:var(--green);font-variant-numeric:tabular-nums}.total-note{font-size:11px;color:var(--muted);margin-top:4px}.primary{border:0;border-radius:11px;padding:13px 17px;background:var(--green);color:#fff;font-weight:600;display:inline-flex;gap:8px;align-items:center;justify-content:center;min-height:48px}.primary svg{width:17px;height:17px}.toast{position:fixed;bottom:132px;left:50%;transform:translateX(-50%);background:var(--green);color:#fff;padding:10px 18px;border-radius:10px;max-width:calc(100% - 32px);width:max-content;font-size:13px;z-index:5;box-shadow:0 3px 20px #0002}.toast[hidden]{display:none}dialog{border:0;border-radius:20px;width:min(520px,calc(100% - 28px));padding:24px;max-height:85dvh;color:var(--ink)}dialog::backdrop{background:#162b2280}.dialog-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:16px}.dialog-head h2{margin:0;font:500 27px Georgia,serif}.close{background:#f3f5f0;border:0;border-radius:50%;width:40px;height:40px;font-size:24px}#breakdown{list-style:none;padding:0;margin:0}.breakdown-row{padding:11px 0;border-bottom:1px solid var(--line);display:flex;gap:14px;justify-content:space-between;font-size:13px}.breakdown-row span:last-child{white-space:nowrap;font-weight:600}.breakdown-row small{display:block;color:var(--muted);margin-top:3px}.dialog-total{display:flex;justify-content:space-between;font-size:18px;font-weight:700;padding:18px 0}.dialog-actions{display:flex;justify-content:flex-end}.copy-fallback{margin:12px 0}#copy-text{width:100%;height:170px;font-size:14px;border:1px solid var(--line);border-radius:8px;padding:8px}noscript{display:block;padding:18px;background:#fff1cf}.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+    @media(min-width:650px){.shell{padding-top:38px}.hero{padding-top:35px}.item-main{padding:16px 18px}.item-controls{margin:0 18px}.toolbar{display:flex;align-items:center;gap:16px}.search-wrap{flex:1;min-width:150px}.tabs{padding:0;flex-shrink:0}.tab{padding:8px 10px}}
+    @media(max-width:370px){.shell{padding-left:12px;padding-right:12px}.item-main{gap:8px;padding:13px 10px}.item-price{font-size:12px}.primary{padding:12px}.bottom{padding-left:14px;padding-right:14px}.control-label{font-size:11px}.total-value{font-size:26px}}
+    @media(prefers-reduced-motion:no-preference){.item{transition:border-color .15s,background .15s}.primary:hover{background:#275543}}
+    @media print{.toolbar,.actions,.bottom,.privacy,.item-controls,.check,.service-note{display:none!important}.shell{padding:0;max-width:none}.item:not(.selected){display:none}.item{break-inside:avoid}.items{gap:3px}dialog[open]{position:static;max-height:none;width:100%}.dialog-actions,.close{display:none}}
+  </style>
+</head>
+<body>
+  <main class="shell">
+    <header class="brand"><div class="brand-mark" aria-hidden="true">LH</div><div><strong>LION’S HEAD</strong><small>Наш вечер · наш счёт</small></div></header>
+    <section class="hero"><div class="eyebrow">Каждому — своё</div><h1>Посчитаем твой счёт.</h1><p class="intro">Отметь, что было твоим. Общее блюдо можно разделить — укажи свою долю.</p></section>
+    <div class="receipt-meta"><span>Весь чек <span id="receipt-lines"></span></span><strong id="receipt-total">40 010 ₽</strong></div>
+    <noscript>Для расчёта включите JavaScript в браузере.</noscript>
+    <section class="toolbar" aria-label="Поиск и категории">
+      <div class="search-wrap"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg><label class="sr-only" for="search">Найти позицию</label><input id="search" type="search" placeholder="Найти в чеке" autocomplete="off"></div>
+      <div class="tabs" role="group" aria-label="Категория"><button class="tab" type="button" data-category="all" aria-pressed="true">Всё</button><button class="tab" type="button" data-category="food" aria-pressed="false">Еда</button><button class="tab" type="button" data-category="drinks" aria-pressed="false">Напитки</button><button class="tab" type="button" data-category="service" aria-pressed="false">Сервис</button></div>
+    </section>
+    <div class="list-heading"><h2 id="list-count">Позиции чека</h2><div class="actions"><button class="text-button" id="select-all" type="button">Выбрать всё</button><button class="text-button reset" id="reset" type="button">Сбросить</button></div></div>
+    <div class="items" id="items"></div>
+    <p class="empty" id="empty" hidden>Ничего не найдено. Попробуй другое название.</p>
+    <p class="service-note">Сервис — отдельная позиция: 1 000 ₽ за единицу, всего 4 в чеке. Добавь свою часть при необходимости.</p>
+    <p class="privacy"><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg><span id="storage-note">Выбор сохраняется только на этом устройстве. У каждого по ссылке — свой расчёт.</span></p>
+  </main>
+  <footer class="bottom"><div class="bottom-inner"><div aria-live="polite" aria-atomic="true"><div class="total-label">Твоя часть</div><div class="total-value" id="total">0 ₽</div><div class="total-note" id="total-note">Выбери позиции из чека</div></div><button class="primary" id="review" type="button" disabled><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/></svg>Мой счёт</button></div></footer>
+  <div class="toast" id="toast" role="status" hidden></div>
+  <dialog id="review-dialog" aria-labelledby="review-title"><div class="dialog-head"><h2 id="review-title">Твой счёт</h2><button class="close" id="close-dialog" type="button" aria-label="Закрыть">×</button></div><ul id="breakdown"></ul><div class="dialog-total"><span>К оплате</span><span id="dialog-total"></span></div><div class="copy-fallback" id="copy-fallback" hidden><label for="copy-text">Скопируй текст вручную:</label><textarea id="copy-text" readonly></textarea></div><div class="dialog-actions"><button class="primary" id="copy" type="button">Скопировать расчёт</button></div></dialog>
+  <script id="receipt-data" type="application/json">[
+  {
+    "line": 1,
+    "name": "Морс домашний ягодный, 200 мл",
+    "quantity": 1,
+    "unitPrice": 190
+  },
+  {
+    "line": 2,
+    "name": "Гиннесс Pint",
+    "quantity": 1,
+    "unitPrice": 1090
+  },
+  {
+    "line": 3,
+    "name": "Гиннесс Pint",
+    "quantity": 1,
+    "unitPrice": 1090
+  },
+  {
+    "line": 4,
+    "name": "Сидр Темптед полусухой Pint",
+    "quantity": 1,
+    "unitPrice": 930
+  },
+  {
+    "line": 5,
+    "name": "Баллантайн Стаут Pint",
+    "quantity": 2,
+    "unitPrice": 590
+  },
+  {
+    "line": 6,
+    "name": "Гиннесс Pint",
+    "quantity": 1,
+    "unitPrice": 1090
+  },
+  {
+    "line": 7,
+    "name": "Шнитцльбаумер Хеллес Pint",
+    "quantity": 1,
+    "unitPrice": 890
+  },
+  {
+    "line": 8,
+    "name": "Запечённый костный мозг",
+    "quantity": 1,
+    "unitPrice": 1390
+  },
+  {
+    "line": 9,
+    "name": "Овощи гриль",
+    "quantity": 1,
+    "unitPrice": 650
+  },
+  {
+    "line": 10,
+    "name": "Хлеб бородинский, 100 г",
+    "quantity": 1,
+    "unitPrice": 100
+  },
+  {
+    "line": 11,
+    "name": "Оливье с говяжьим языком",
+    "quantity": 1,
+    "unitPrice": 950
+  },
+  {
+    "line": 12,
+    "name": "Картофель фри с пармезаном",
+    "quantity": 1,
+    "unitPrice": 490
+  },
+  {
+    "line": 13,
+    "name": "Кетчуп, 50 г",
+    "quantity": 1,
+    "unitPrice": 100
+  },
+  {
+    "line": 14,
+    "name": "Бифштекс",
+    "quantity": 1,
+    "unitPrice": 870
+  },
+  {
+    "line": 15,
+    "name": "Картофель фри с пармезаном",
+    "quantity": 1,
+    "unitPrice": 490
+  },
+  {
+    "line": 16,
+    "name": "Соус сырный, 50 г",
+    "quantity": 1,
+    "unitPrice": 120
+  },
+  {
+    "line": 17,
+    "name": "Лимонад малина-мята, 1 л",
+    "quantity": 1,
+    "unitPrice": 890
+  },
+  {
+    "line": 18,
+    "name": "Бифштекс с картофельным пюре",
+    "quantity": 1,
+    "unitPrice": 870
+  },
+  {
+    "line": 19,
+    "name": "Яйцо к бифштексу",
+    "quantity": 1,
+    "unitPrice": 50
+  },
+  {
+    "line": 20,
+    "name": "Куриные стрипсы",
+    "quantity": 1,
+    "unitPrice": 750
+  },
+  {
+    "line": 21,
+    "name": "Картофель по-деревенски",
+    "quantity": 1,
+    "unitPrice": 430
+  },
+  {
+    "line": 22,
+    "name": "Соус сырный, 50 г",
+    "quantity": 1,
+    "unitPrice": 120
+  },
+  {
+    "line": 23,
+    "name": "Бефстроганов",
+    "quantity": 1,
+    "unitPrice": 1150
+  },
+  {
+    "line": 24,
+    "name": "Куриные стрипсы",
+    "quantity": 1,
+    "unitPrice": 750
+  },
+  {
+    "line": 25,
+    "name": "Картофель фри с пармезаном",
+    "quantity": 1,
+    "unitPrice": 490
+  },
+  {
+    "line": 26,
+    "name": "Соус барбекю, 50 г",
+    "quantity": 1,
+    "unitPrice": 120
+  },
+  {
+    "line": 27,
+    "name": "Гиннесс Pint",
+    "quantity": 2,
+    "unitPrice": 1090
+  },
+  {
+    "line": 28,
+    "name": "Шнитцльбаумер Хеллес Pint",
+    "quantity": 1,
+    "unitPrice": 890
+  },
+  {
+    "line": 29,
+    "name": "Морс домашний ягодный, 200 мл",
+    "quantity": 1,
+    "unitPrice": 190
+  },
+  {
+    "line": 30,
+    "name": "Свиные рёбра медово-горчичные",
+    "quantity": 1,
+    "unitPrice": 1190
+  },
+  {
+    "line": 31,
+    "name": "Сидр Темптед полусухой Pint",
+    "quantity": 1,
+    "unitPrice": 930
+  },
+  {
+    "line": 32,
+    "name": "Куриный кебаб",
+    "quantity": 1,
+    "unitPrice": 820
+  },
+  {
+    "line": 33,
+    "name": "Гиннесс Pint",
+    "quantity": 2,
+    "unitPrice": 1090
+  },
+  {
+    "line": 34,
+    "name": "Гиннесс Pint",
+    "quantity": 1,
+    "unitPrice": 1090
+  },
+  {
+    "line": 35,
+    "name": "Бакалар Драй Хоппер Pint",
+    "quantity": 2,
+    "unitPrice": 890
+  },
+  {
+    "line": 36,
+    "name": "Гиннесс Pint",
+    "quantity": 1,
+    "unitPrice": 1090
+  },
+  {
+    "line": 37,
+    "name": "Лимонад домашний, 1 л",
+    "quantity": 1,
+    "unitPrice": 790
+  },
+  {
+    "line": 38,
+    "name": "Латте, 280 мл",
+    "quantity": 1,
+    "unitPrice": 350
+  },
+  {
+    "line": 39,
+    "name": "Мартини Фиеро & Тоник",
+    "quantity": 1,
+    "unitPrice": 890
+  },
+  {
+    "line": 40,
+    "name": "Негрони",
+    "quantity": 1,
+    "unitPrice": 800
+  },
+  {
+    "line": 41,
+    "name": "Сметанник с брусникой",
+    "quantity": 1,
+    "unitPrice": 650
+  },
+  {
+    "line": 42,
+    "name": "Джангл Бёрд",
+    "quantity": 1,
+    "unitPrice": 940
+  },
+  {
+    "line": 43,
+    "name": "Гиннесс Pint",
+    "quantity": 1,
+    "unitPrice": 1090
+  },
+  {
+    "line": 44,
+    "name": "Эндлесс Саммер",
+    "quantity": 1,
+    "unitPrice": 920
+  },
+  {
+    "line": 45,
+    "name": "Сервис 1000",
+    "quantity": 4,
+    "unitPrice": 1000
+  }
+]</script>
+  <script>
+    'use strict';
+    const receipt = JSON.parse(document.getElementById('receipt-data').textContent);
+    const STORAGE_KEY = 'lions-head-bill:receipt-40010:v1';
+    const categories = {food:'Еда',drinks:'Напитки',service:'Сервис'};
+    const moneyFormat = new Intl.NumberFormat('ru-RU',{style:'currency',currency:'RUB',minimumFractionDigits:0,maximumFractionDigits:2});
+    const money = cents => moneyFormat.format(cents / 100);
+    const isDrink = name => /Морс|Гиннесс|Сидр|Стаут|Хеллес|Лимонад|Бакалар|Латте|Мартини|Негрони|Джангл|Эндлесс/.test(name);
+    function groupReceipt(rows) {
+      const map = new Map();
+      for (const row of rows) {
+        const name = row.name === 'Бифштекс' ? 'Бифштекс с картофельным пюре' : row.name;
+        const key = name + ':' + row.unitPrice;
+        if (map.has(key)) {map.get(key).quantity += row.quantity;map.get(key).lines.push(row.line);continue;}
+        map.set(key,{id:'item-'+row.line,name,quantity:row.quantity,priceCents:row.unitPrice*100,category:name.startsWith('Сервис')?'service':isDrink(name)?'drinks':'food',lines:[row.line]});
+      }
+      return [...map.values()];
+    }
+    const items = groupReceipt(receipt);
+    const byId = new Map(items.map(item=>[item.id,item]));
+    function normalizeEntry(item, value) {
+      if (!value || typeof value !== 'object') return null;
+      if (!Number.isInteger(value.quantity) || value.quantity < 1 || value.quantity > item.quantity) return null;
+      if (!Number.isInteger(value.divisor) || value.divisor < 1 || value.divisor > 100) return null;
+      return {quantity:value.quantity,divisor:value.divisor};
+    }
+    function lineCents(item, entry) {return Math.round(item.priceCents * entry.quantity / entry.divisor);}
+    function totalCents(selection) {return items.reduce((total,item)=>total+(selection[item.id]?lineCents(item,selection[item.id]):0),0);}
+    let selection = Object.create(null);
+    let storageAvailable = true;
+    try {
+      const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
+      if(saved && typeof saved === 'object') for(const item of items){const entry=normalizeEntry(item,saved[item.id]);if(entry)selection[item.id]=entry;}
+    } catch { storageAvailable = false; }
+    let activeCategory = 'all';
+    let searchQuery = '';
+    let toastTimer;
+    const list = document.getElementById('items');
+    const dialog = document.getElementById('review-dialog');
+    const rowElements = new Map();
+    function save() {
+      try {localStorage.setItem(STORAGE_KEY,JSON.stringify(selection));}
+      catch {storageAvailable=false;document.getElementById('storage-note').textContent='Выбор работает в этой вкладке. Браузер не разрешил сохранять его после закрытия.';}
+    }
+    function toast(message){const el=document.getElementById('toast');clearTimeout(toastTimer);el.textContent=message;el.hidden=false;toastTimer=setTimeout(()=>el.hidden=true,2500);}
+    function escapeHTML(value){return String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+    function createRow(item) {
+      const row=document.createElement('article');row.className='item';row.dataset.id=item.id;
+      row.innerHTML=`<div class="item-main"><input class="check" id="check-${item.id}" type="checkbox" aria-controls="controls-${item.id}"><div><label class="item-name" for="check-${item.id}">${escapeHTML(item.name)}</label><div class="item-meta">${money(item.priceCents)} за единицу · в чеке: ${item.quantity}</div></div><div class="item-price"><span data-amount>${money(item.priceCents)}</span><small data-price-label>за единицу</small></div></div><div class="item-controls" id="controls-${item.id}" hidden><div class="control-group"><span class="control-label">Количество</span><div class="stepper"><button type="button" data-action="minus" aria-label="Уменьшить количество: ${escapeHTML(item.name)}">−</button><output aria-label="Выбранное количество">1</output><button type="button" data-action="plus" aria-label="Увеличить количество: ${escapeHTML(item.name)}">+</button></div></div><div class="control-group"><label class="control-label" for="share-${item.id}">Моя доля</label><select class="share-select" id="share-${item.id}"><option value="1">Целиком</option><option value="2">½ — пополам</option><option value="3">⅓ — на троих</option><option value="4">¼ — на четверых</option><option value="custom">Другая доля</option></select><label class="control-label custom-label" hidden>1 из <input class="custom-share" type="number" min="1" max="100" step="1" inputmode="numeric" value="5" aria-label="На сколько частей разделить: ${escapeHTML(item.name)}"></label></div></div>`;
+      row.querySelector('.check').addEventListener('change',event=>{if(event.target.checked)selection[item.id]={quantity:1,divisor:1};else delete selection[item.id];commit();});
+      row.querySelectorAll('[data-action]').forEach(button=>button.addEventListener('click',()=>{const entry=selection[item.id];if(!entry)return;entry.quantity=Math.min(item.quantity,Math.max(1,entry.quantity+(button.dataset.action==='plus'?1:-1)));commit();}));
+      row.querySelector('select').addEventListener('change',event=>{const entry=selection[item.id];if(!entry)return;entry.divisor=event.target.value==='custom'?5:Number(event.target.value);commit();});
+      row.querySelector('.custom-share').addEventListener('change',event=>{const entry=selection[item.id];if(!entry)return;const value=Number(event.target.value);if(!Number.isInteger(value)||value<1||value>100){event.target.value=entry.divisor;toast('Укажи целое число от 1 до 100');return;}entry.divisor=value;commit();});
+      list.append(row);rowElements.set(item.id,row);
+    }
+    function updateRow(item) {
+      const row=rowElements.get(item.id);const entry=selection[item.id];
+      row.classList.toggle('selected',!!entry);row.querySelector('.check').checked=!!entry;row.querySelector('.item-controls').hidden=!entry;
+      row.querySelector('[data-amount]').textContent=money(entry?lineCents(item,entry):item.priceCents);
+      row.querySelector('[data-price-label]').textContent=entry?'твоя часть':'за единицу';
+      if(!entry)return;
+      row.querySelector('output').textContent=entry.quantity;
+      row.querySelector('[data-action="minus"]').disabled=entry.quantity<=1;
+      row.querySelector('[data-action="plus"]').disabled=entry.quantity>=item.quantity;
+      const select=row.querySelector('select');
+      const custom=entry.divisor>4 || (select.value==='custom' && Number(row.querySelector('.custom-share').value)===entry.divisor);
+      select.value=custom?'custom':String(entry.divisor);
+      row.querySelector('.custom-label').hidden=!custom;
+      row.querySelector('.custom-share').value=entry.divisor;
+    }
+    function filterRows(){let visible=0;for(const item of items){const show=(activeCategory==='all'||item.category===activeCategory)&&item.name.toLocaleLowerCase('ru').includes(searchQuery);rowElements.get(item.id).hidden=!show;if(show)visible++;}document.getElementById('empty').hidden=visible!==0;document.getElementById('list-count').textContent=`Позиций: ${visible} из ${items.length}`;}
+    function updateSummary(){const chosen=items.filter(item=>selection[item.id]);const total=totalCents(selection);document.getElementById('total').textContent=money(total);document.getElementById('total-note').textContent=chosen.length?`Выбрано позиций: ${chosen.length}${chosen.some(item=>item.category==='service')?' · с сервисом':' · без сервиса'}`:'Выбери позиции из чека';document.getElementById('review').disabled=chosen.length===0;document.getElementById('reset').disabled=chosen.length===0;}
+    function commit(){save();items.forEach(updateRow);updateSummary();}
+    function breakdownText(){const lines=['Мой счёт — Lion’s Head'];for(const item of items){const entry=selection[item.id];if(entry)lines.push(`${item.name} — ${entry.quantity} шт.${entry.divisor>1?`, доля 1/${entry.divisor}`:''}: ${money(lineCents(item,entry))}`);}lines.push('Итого: '+money(totalCents(selection)));return lines.join('\n');}
+    function openReview(){const breakdown=document.getElementById('breakdown');breakdown.replaceChildren();for(const item of items){const entry=selection[item.id];if(!entry)continue;const li=document.createElement('li');li.className='breakdown-row';li.innerHTML=`<span>${escapeHTML(item.name)}<small>${entry.quantity} шт.${entry.divisor>1?' · доля 1/'+entry.divisor:''}</small></span><span>${money(lineCents(item,entry))}</span>`;breakdown.append(li);}document.getElementById('dialog-total').textContent=money(totalCents(selection));document.getElementById('copy-fallback').hidden=true;dialog.showModal();}
+    document.getElementById('select-all').addEventListener('click',()=>{for(const item of items)selection[item.id]={quantity:item.quantity,divisor:1};commit();toast('Выбран весь чек, включая сервис');});
+    document.getElementById('reset').addEventListener('click',()=>{selection=Object.create(null);commit();toast('Выбор сброшен');});
+    document.getElementById('search').addEventListener('input',event=>{searchQuery=event.target.value.trim().toLocaleLowerCase('ru');filterRows();});
+    document.querySelectorAll('[data-category]').forEach(button=>button.addEventListener('click',()=>{activeCategory=button.dataset.category;document.querySelectorAll('[data-category]').forEach(tab=>tab.setAttribute('aria-pressed',String(tab===button)));filterRows();}));
+    document.getElementById('review').addEventListener('click',openReview);
+    document.getElementById('close-dialog').addEventListener('click',()=>dialog.close());
+    dialog.addEventListener('click',event=>{if(event.target===dialog){const rect=dialog.getBoundingClientRect();if(event.clientX<rect.left||event.clientX>rect.right||event.clientY<rect.top||event.clientY>rect.bottom)dialog.close();}});
+    document.getElementById('copy').addEventListener('click',async()=>{const text=breakdownText();try{await navigator.clipboard.writeText(text);toast('Расчёт скопирован');}catch{document.getElementById('copy-fallback').hidden=false;const field=document.getElementById('copy-text');field.value=text;field.focus();field.select();}});
+    items.forEach(createRow);items.forEach(updateRow);filterRows();updateSummary();
+    document.getElementById('receipt-lines').textContent=`· ${receipt.length} строк`;
+    document.getElementById('receipt-total').textContent=money(items.reduce((sum,item)=>sum+item.priceCents*item.quantity,0));
+    if(!storageAvailable)document.getElementById('storage-note').textContent='Выбор работает в этой вкладке. Сохранение после закрытия недоступно.';
+  </script>
+</body>
+</html>
